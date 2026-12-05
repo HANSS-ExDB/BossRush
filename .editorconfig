@@ -1,0 +1,20 @@
+# 에디터 공통 설정 (Visual Studio, Rider, VS Code가 자동으로 읽음)
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# UE 코드 스타일: 탭 들여쓰기
+[*.{h,cpp,inl,cs}]
+indent_style = tab
+indent_size = 4
+
+[*.{ini,uproject,uplugin,json}]
+indent_style = tab
+trim_trailing_whitespace = false
+
+[*.md]
+trim_trailing_whitespace = false

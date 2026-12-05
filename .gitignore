@@ -1,0 +1,53 @@
+# ============================================================
+# Unreal Engine 빌드·캐시 (각자 PC에서 다시 생성됨)
+# ============================================================
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+Build/
+FileOpenOrder/
+
+# 플러그인 빌드 결과물
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+
+# ============================================================
+# IDE / 솔루션 파일 (.uproject 우클릭 → Generate Visual Studio project files로 재생성)
+# ============================================================
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.code-workspace
+*.xcworkspace
+.vs/
+.vscode/
+.idea/
+.clion.source.upload.marker
+
+# ============================================================
+# 개인 설정 / 개인 작업 폴더
+# ============================================================
+# 에디터 개인 설정 (팀원마다 다름)
+Config/DefaultEditorPerProjectUserSettings.ini
+# UE 개인 작업 폴더 (Content/Developers/<이름>/). 공유할 테스트 맵은 Content/Maps/Test/에 둠
+Content/Developers/
+
+# ============================================================
+# 임시 파일
+# ============================================================
+*.ignore
+*.ucode
+*.utxt
+*.log
+*.tmp
+
+# ============================================================
+# 시스템 파일
+# ============================================================
+.DS_Store
+Thumbs.db
+desktop.ini
