@@ -12,18 +12,15 @@ enum class EHBHitZone : uint8
 	Body,
 	Head,
 	Limb,
-	WeakPoint,
-	Armor
+	WeakPoint
 };
 
-/** 피해 종류. Fire / Electric은 v0.3. */
+/** 피해 종류. 다른 종류는 전투 세부 기획 후 추가한다. */
 UENUM(BlueprintType)
 enum class EHBDamageType : uint8
 {
 	Ballistic,
-	Explosive,
-	Fire,
-	Electric
+	Explosive
 };
 
 /**

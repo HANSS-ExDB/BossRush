@@ -11,7 +11,4 @@ namespace HBGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Attacking, "State.Boss.Attacking");
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_WeakPointExposed, "State.Boss.WeakPointExposed");
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Invulnerable, "State.Boss.Invulnerable");
-
-	UE_DEFINE_GAMEPLAY_TAG(State_Status_Burning, "State.Status.Burning");
-	UE_DEFINE_GAMEPLAY_TAG(State_Status_Electrified, "State.Status.Electrified");
 }
