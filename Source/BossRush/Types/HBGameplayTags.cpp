@@ -1,0 +1,17 @@
+#include "Types/HBGameplayTags.h"
+
+namespace HBGameplayTags
+{
+	UE_DEFINE_GAMEPLAY_TAG(State_Player_Downed, "State.Player.Downed");
+	UE_DEFINE_GAMEPLAY_TAG(State_Player_Reviving, "State.Player.Reviving");
+	UE_DEFINE_GAMEPLAY_TAG(State_Player_Sprinting, "State.Player.Sprinting");
+	UE_DEFINE_GAMEPLAY_TAG(State_Player_Aiming, "State.Player.Aiming");
+
+	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Phase2, "State.Boss.Phase2");
+	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Charging, "State.Boss.Charging");
+	UE_DEFINE_GAMEPLAY_TAG(State_Boss_WeakPointExposed, "State.Boss.WeakPointExposed");
+	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Invulnerable, "State.Boss.Invulnerable");
+
+	UE_DEFINE_GAMEPLAY_TAG(State_Status_Burning, "State.Status.Burning");
+	UE_DEFINE_GAMEPLAY_TAG(State_Status_Electrified, "State.Status.Electrified");
+}
