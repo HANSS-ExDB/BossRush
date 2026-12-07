@@ -44,3 +44,46 @@ void AHBPlayerController::Server_Interact_Implementation(AActor* Target)
 {
 	// TODO(Core): IHBInteractable 구현 여부, 거리(MaxInteractDistance × 1.2), CanInteract 재확인 후 Interact
 }
+
+// ---- TEMP(Test): 1주차 단계 전환 테스트용. 커밋 전에 지울지 확인한다. ----
+
+void AHBPlayerController::HBReady(bool bNewIsReady)
+{
+	SetReady(bNewIsReady);
+}
+
+void AHBPlayerController::HBStartReady()
+{
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->StartReadyPhase();
+	}
+	else
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("HBStartReady: 호스트에서만 쓸 수 있음"));
+	}
+}
+
+void AHBPlayerController::HBBossDefeated()
+{
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->NotifyBossDefeated(nullptr);
+	}
+	else
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("HBBossDefeated: 호스트에서만 쓸 수 있음"));
+	}
+}
+
+void AHBPlayerController::HBNextBoss()
+{
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->StartNextBoss();
+	}
+	else
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("HBNextBoss: 호스트에서만 쓸 수 있음"));
+	}
+}
