@@ -8,7 +8,7 @@ namespace HBGameplayTags
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Aiming, "State.Player.Aiming");
 
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Phase2, "State.Boss.Phase2");
-	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Charging, "State.Boss.Charging");
+	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Attacking, "State.Boss.Attacking");
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_WeakPointExposed, "State.Boss.WeakPointExposed");
 	UE_DEFINE_GAMEPLAY_TAG(State_Boss_Invulnerable, "State.Boss.Invulnerable");
 
