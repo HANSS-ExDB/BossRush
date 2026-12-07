@@ -1,4 +1,9 @@
 #include "Core/HBPlayerController.h"
+#include "BossRush.h"
+#include "Core/HBGameMode.h"
+#include "Core/HBGameState.h"
+#include "Core/HBPlayerState.h"
+#include "Engine/World.h"
 
 void AHBPlayerController::SetReady(bool bNewIsReady)
 {
@@ -12,7 +17,27 @@ void AHBPlayerController::RequestInteract(AActor* Target)
 
 void AHBPlayerController::Server_SetReady_Implementation(bool bNewIsReady)
 {
-	// TODO(Core): 단계(Ready)·생존 상태 확인 후 AHBPlayerState::SetIsReady, GameMode에 준비 변경 알림
+	AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>();
+	const AHBGameState* HBGameState = GetWorld()->GetGameState<AHBGameState>();
+	AHBPlayerState* HBPlayerState = GetPlayerState<AHBPlayerState>();
+	if (!HBGameMode || !HBGameState || !HBPlayerState)
+	{
+		return;
+	}
+
+	// 서버 재검증: 준비 단계에서, 살아 있는 플레이어만, 실제로 값이 바뀔 때만
+	if (HBGameState->GetRushPhase() != EHBRushPhase::Ready)
+	{
+		UE_LOG(LogHBRush, Verbose, TEXT("준비 요청 무시: 현재 단계 %s"), *UEnum::GetValueAsString(HBGameState->GetRushPhase()));
+		return;
+	}
+	if (HBPlayerState->GetLifeState() != EHBPlayerLifeState::Alive || HBPlayerState->IsReady() == bNewIsReady)
+	{
+		return;
+	}
+
+	HBPlayerState->SetIsReady(bNewIsReady);
+	HBGameMode->NotifyReadyStateChanged(this);
 }
 
 void AHBPlayerController::Server_Interact_Implementation(AActor* Target)
