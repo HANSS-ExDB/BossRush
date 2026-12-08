@@ -31,7 +31,7 @@ public:
 
 	// IA_Look (Axis2D)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
-	TObjectPtr<UInputAction> LoockAction;
+	TObjectPtr<UInputAction> LookAction;
 
 	// IA_Jump (Bool)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
