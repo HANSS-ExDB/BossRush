@@ -3,6 +3,29 @@
 #include "CoreMinimal.h"
 #include "HBItemTypes.generated.h"
 
+
+/** 아이템의 종류를 구분하는 열거형 */
+UENUM(BlueprintType)
+enum class EHBItemType : uint8
+{
+	Weapon,        // 무기
+	Mod,           // 장착형 능력치 변경 모듈
+	BossMaterial,  // 보스 처치 시 획득하는 고유 소재
+	Material,      // 일반 제작 및 강화 소재
+	Consumable     // 회복제 등의 소모품
+};
+
+/** 아이템의 희귀도를 구분하는 열거형 */
+UENUM(BlueprintType)
+enum class EHBItemRarity : uint8
+{
+	Common,        // 일반
+	Uncommon,      // 고급
+	Rare,          // 희귀
+	Epic,          // 영웅
+	Legendary      // 전설
+};
+
 /** 능력치 종류. 최종 능력치 계산은 Loot 파트의 능력치 컴포넌트 한 곳에서만 한다. */
 UENUM(BlueprintType)
 enum class EHBStat : uint8
