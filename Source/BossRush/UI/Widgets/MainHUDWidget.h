@@ -11,6 +11,7 @@ class UTextBlock;
 class UImage;
 class UWidget;
 class UTeamStatusWidget;
+class UBossHealthBarWidget;
 
 // 히트마커 종류 (색상 구분용)
 UENUM(BlueprintType)
@@ -67,6 +68,13 @@ public:
     UTeamStatusWidget* GetTeamStatusPanel() const
     {
         return TeamStatusPanel;
+    }
+
+    // 보스 체력바 (WBP에 BossHealthPanel이 없으면 nullptr)
+    UFUNCTION(BlueprintPure, Category = "HUD|Boss")
+    UBossHealthBarWidget* GetBossHealthPanel() const
+    {
+        return BossHealthPanel;
     }
 
 protected:
@@ -126,6 +134,11 @@ protected:
     // WBP_TeamStatus 인스턴스를 이 이름으로 배치 (없어도 동작)
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UTeamStatusWidget> TeamStatusPanel;
+
+    // ---- 보스 체력 ----
+    // WBP_BossHealthBar 인스턴스를 이 이름으로 배치 (없어도 동작)
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UBossHealthBarWidget> BossHealthPanel;
 
     // ---- 디자이너 조절값 ----
     // 피격 후 트레일이 줄어들기 시작할 때까지 대기 시간 (초)

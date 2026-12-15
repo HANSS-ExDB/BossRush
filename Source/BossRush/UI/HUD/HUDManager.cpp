@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "UI/HUD/HUDManager.h"
@@ -6,6 +6,11 @@
 #include "GameFramework/PlayerController.h"
 #include "UI/Widgets/MainHUDWidget.h"
 #include "UI/Widgets/TeamStatusWidget.h"
+#include "Core/HBCharacterBase.h"
+#include "Core/HBHealthComponent.h"
+#include "Core/HBGameState.h"
+#include "UI/Widgets/BossHealthBarWidget.h"
+#include "EngineUtils.h"
 
 
 DEFINE_LOG_CATEGORY_STATIC(LogHUDManager, Log, All);
@@ -20,10 +25,16 @@ void AHUDManager::BeginPlay()
     Super::BeginPlay();
 
     CreateMainHUDWidget();
+    StartObservingPawn();
+    StartObservingRushPhase();
 }
 
 void AHUDManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    StopObservingRushPhase();
+    UnbindBossHealth();
+    StopObservingPawn();
+
     if (MainHUDWidget)
     {
         MainHUDWidget->RemoveFromParent();
@@ -54,6 +65,81 @@ void AHUDManager::CreateMainHUDWidget()
     }
 }
 
+void AHUDManager::StartObservingPawn()
+{
+    APlayerController* OwningPC = GetOwningPlayerController();
+    if (!OwningPC || !OwningPC->IsLocalController() || !MainHUDWidget)
+    {
+        return;
+    }
+
+    OwningPC->OnPossessedPawnChanged.AddUniqueDynamic(this, &AHUDManager::HandlePossessedPawnChanged);
+
+    // HUD가 폰보다 늦게 생성된 경우를 위해 현재 폰에 바로 바인딩 (없으면 이후 폰 변경 때 바인딩)
+    BindHealthToPawn(OwningPC->GetPawn());
+}
+
+void AHUDManager::StopObservingPawn()
+{
+    if (APlayerController* OwningPC = GetOwningPlayerController())
+    {
+        OwningPC->OnPossessedPawnChanged.RemoveDynamic(this, &AHUDManager::HandlePossessedPawnChanged);
+    }
+
+    UnbindHealth();
+}
+
+void AHUDManager::HandlePossessedPawnChanged(APawn* InOldPawn, APawn* InNewPawn)
+{
+    BindHealthToPawn(InNewPawn);
+}
+
+void AHUDManager::BindHealthToPawn(APawn* InPawn)
+{
+    const AHBCharacterBase* Character = Cast<AHBCharacterBase>(InPawn);
+    UHBHealthComponent* NewHealthComponent = Character ? Character->GetHealthComponent() : nullptr;
+
+    if (BoundHealthComponent.Get() == NewHealthComponent)
+    {
+        return;
+    }
+
+    UnbindHealth();
+
+    if (!NewHealthComponent)
+    {
+        return;
+    }
+
+    BoundHealthComponent = NewHealthComponent;
+    NewHealthComponent->OnHealthChanged.AddUniqueDynamic(this, &AHUDManager::HandleHealthChanged);
+
+    // 바인딩 직후 현재 값으로 한 번 채움 (다음 변경 방송 전까지 빈 값 방지)
+    if (MainHUDWidget)
+    {
+        MainHUDWidget->UpdateHealth(NewHealthComponent->GetCurrentHP(), NewHealthComponent->GetMaxHP());
+    }
+}
+
+void AHUDManager::UnbindHealth()
+{
+    if (UHBHealthComponent* OldHealthComponent = BoundHealthComponent.Get())
+    {
+        OldHealthComponent->OnHealthChanged.RemoveDynamic(this, &AHUDManager::HandleHealthChanged);
+    }
+
+    BoundHealthComponent.Reset();
+}
+
+void AHUDManager::HandleHealthChanged(float InCurrentHP, float InMaxHP)
+{
+    if (MainHUDWidget)
+    {
+        MainHUDWidget->UpdateHealth(InCurrentHP, InMaxHP);
+    }
+}
+
+# pragma region Test Commands for MainHUDWidget
 void AHUDManager::HUDTestHealth(float InCurrent, float InMax)
 {
     if (MainHUDWidget)
@@ -110,6 +196,7 @@ void AHUDManager::HUDTestDamage()
         MainHUDWidget->ShowDamageIndicator();
     }
 }
+#pragma endregion
 
 UTeamStatusWidget* AHUDManager::GetTeamStatusPanel() const
 {
@@ -127,6 +214,7 @@ UTeamStatusWidget* AHUDManager::GetTeamStatusPanel() const
     return Panel;
 }
 
+#pragma region Test Commands for TeamStatusWidget
 void AHUDManager::HUDTestTeamAdd(int32 InMemberId, const FString& InName)
 {
     if (UTeamStatusWidget* Panel = GetTeamStatusPanel())
@@ -194,3 +282,200 @@ void AHUDManager::HUDTestTeamClear()
         Panel->ClearMembers();
     }
 }
+#pragma endregion
+
+UBossHealthBarWidget* AHUDManager::GetBossHealthPanel() const
+{
+    if (!MainHUDWidget)
+    {
+        return nullptr;
+    }
+
+    UBossHealthBarWidget* Panel = MainHUDWidget->GetBossHealthPanel();
+    if (!Panel)
+    {
+        UE_LOG(LogHUDManager, Warning, TEXT("%s: 메인 HUD에 BossHealthPanel이 없습니다."), *GetName());
+    }
+
+    return Panel;
+}
+
+void AHUDManager::StartObservingRushPhase()
+{
+    if (!MainHUDWidget)
+    {
+        return;
+    }
+
+    UWorld* World = GetWorld();
+    if (AHBGameState* HBGameState = World ? World->GetGameState<AHBGameState>() : nullptr)
+    {
+        HBGameState->OnRushPhaseChanged.AddUniqueDynamic(this, &AHUDManager::HandleRushPhaseChanged);
+    }
+}
+
+void AHUDManager::StopObservingRushPhase()
+{
+    UWorld* World = GetWorld();
+    if (AHBGameState* HBGameState = World ? World->GetGameState<AHBGameState>() : nullptr)
+    {
+        HBGameState->OnRushPhaseChanged.RemoveDynamic(this, &AHUDManager::HandleRushPhaseChanged);
+    }
+}
+
+void AHUDManager::HandleRushPhaseChanged(EHBRushPhase InNewPhase)
+{
+    // 보스 단계를 벗어나면 이전 보스 바는 내린다. 새 보스 바인딩은 BindBossHealth로 들어온다
+    if (InNewPhase != EHBRushPhase::Boss)
+    {
+        UnbindBossHealth();
+    }
+}
+
+void AHUDManager::BindBossHealth(UHBHealthComponent* InHealthComponent, const FText& InBossName)
+{
+    UnbindBossHealth();
+
+    UBossHealthBarWidget* Panel = GetBossHealthPanel();
+    if (!Panel || !InHealthComponent)
+    {
+        return;
+    }
+
+    BoundBossHealthComponent = InHealthComponent;
+    InHealthComponent->OnHealthChanged.AddUniqueDynamic(this, &AHUDManager::HandleBossHealthChanged);
+
+    if (AActor* BossActor = InHealthComponent->GetOwner())
+    {
+        BossActor->OnDestroyed.AddUniqueDynamic(this, &AHUDManager::HandleBossDestroyed);
+    }
+
+    Panel->ShowBar(InBossName);
+    Panel->SetHealthImmediate(InHealthComponent->GetCurrentHP(), InHealthComponent->GetMaxHP());
+}
+
+void AHUDManager::UnbindBossHealth()
+{
+    if (UHBHealthComponent* OldHealthComponent = BoundBossHealthComponent.Get())
+    {
+        OldHealthComponent->OnHealthChanged.RemoveDynamic(this, &AHUDManager::HandleBossHealthChanged);
+
+        if (AActor* OldBossActor = OldHealthComponent->GetOwner())
+        {
+            OldBossActor->OnDestroyed.RemoveDynamic(this, &AHUDManager::HandleBossDestroyed);
+        }
+    }
+
+    BoundBossHealthComponent.Reset();
+
+    if (MainHUDWidget)
+    {
+        if (UBossHealthBarWidget* Panel = MainHUDWidget->GetBossHealthPanel())
+        {
+            Panel->HideBar();
+        }
+    }
+}
+
+void AHUDManager::HandleBossHealthChanged(float InCurrentHP, float InMaxHP)
+{
+    if (UBossHealthBarWidget* Panel = GetBossHealthPanel())
+    {
+        Panel->UpdateHealth(InCurrentHP, InMaxHP);
+    }
+}
+
+void AHUDManager::HandleBossDestroyed(AActor* InDestroyedActor)
+{
+    UnbindBossHealth();
+}
+
+void AHUDManager::SetBossPhase(int32 InPhaseNumber)
+{
+    if (UBossHealthBarWidget* Panel = GetBossHealthPanel())
+    {
+        Panel->SetPhase(InPhaseNumber);
+    }
+}
+
+void AHUDManager::SetBossWeakPointExposed(bool bInExposed)
+{
+    if (UBossHealthBarWidget* Panel = GetBossHealthPanel())
+    {
+        Panel->SetWeakPointExposed(bInExposed);
+    }
+}
+
+#pragma region Test Commands for BossHealthBarWidget
+void AHUDManager::HUDTestBossShow(const FString& InName)
+{
+    UnbindBossHealth();
+
+    if (UBossHealthBarWidget* Panel = GetBossHealthPanel())
+    {
+        Panel->ShowBar(FText::FromString(InName));
+        Panel->SetHealthImmediate(1000.0f, 1000.0f);
+        Panel->SetPhase(1);
+    }
+}
+
+void AHUDManager::HUDTestBossHide()
+{
+    UnbindBossHealth();
+}
+
+void AHUDManager::HUDTestBossHealth(float InCurrent, float InMax)
+{
+    if (UBossHealthBarWidget* Panel = GetBossHealthPanel())
+    {
+        Panel->UpdateHealth(InCurrent, InMax);
+    }
+}
+
+void AHUDManager::HUDTestBossPhase(int32 InPhaseNumber)
+{
+    SetBossPhase(InPhaseNumber);
+}
+
+void AHUDManager::HUDTestBossWeakPoint(bool bInExposed)
+{
+    SetBossWeakPointExposed(bInExposed);
+}
+
+void AHUDManager::HUDTestBossBindNearest()
+{
+    UWorld* World = GetWorld();
+    const APlayerController* OwningPC = GetOwningPlayerController();
+    const APawn* OwnPawn = OwningPC ? OwningPC->GetPawn() : nullptr;
+    if (!World || !OwnPawn)
+    {
+        return;
+    }
+
+    AHBCharacterBase* Nearest = nullptr;
+    float NearestDistSq = TNumericLimits<float>::Max();
+    for (TActorIterator<AHBCharacterBase> It(World); It; ++It)
+    {
+        AHBCharacterBase* Candidate = *It;
+        if (Candidate == OwnPawn || !Candidate->GetHealthComponent())
+        {
+            continue;
+        }
+
+        const float DistSq = FVector::DistSquared(Candidate->GetActorLocation(), OwnPawn->GetActorLocation());
+        if (DistSq < NearestDistSq)
+        {
+            NearestDistSq = DistSq;
+            Nearest = Candidate;
+        }
+    }
+
+    if (!Nearest)
+    {
+        UE_LOG(LogHUDManager, Warning, TEXT("%s: 바인딩할 AHBCharacterBase가 레벨에 없습니다."), *GetName());
+        return;
+    }
+
+    BindBossHealth(Nearest->GetHealthComponent(), FText::FromString(Nearest->GetName()));
+}
+#pragma endregion

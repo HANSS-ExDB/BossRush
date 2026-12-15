@@ -1,17 +1,23 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "Types/HBRushTypes.h"
 #include "HUDManager.generated.h"
 
 class UMainHUDWidget;
 class UTeamStatusWidget;
+class UBossHealthBarWidget;
+class UHBHealthComponent;
+class APawn;
 
 /*
 로컬 플레이어의 메인 HUD를 소유하는 HUD 클래스.
 BeginPlay에서 UMainHUDWidget을 생성해 뷰포트에 추가하고, EndPlay에서 제거한다.
+소유 컨트롤러의 폰이 바뀔 때마다 그 폰(AHBCharacterBase)의 HealthComponent에
+체력바를 다시 바인딩한다. 이전 폰의 바인딩은 해제한다.
 */
 UCLASS()
 class BOSSRUSH_API AHUDManager : public AHUD
@@ -27,6 +33,25 @@ public:
         return MainHUDWidget;
     }
 
+    // ---- 보스 체력바 바인딩 지점 ----
+    // 보스 체력 컴포넌트에 보스 체력바를 바인딩하고 표시 (이전 보스 바인딩은 해제).
+    // GameState에 현재 보스 참조/방송이 생기면 그 핸들러에서 이 함수를 부른다
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void BindBossHealth(UHBHealthComponent* InHealthComponent, const FText& InBossName);
+
+    // 보스 바인딩을 해제하고 체력바를 숨김
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void UnbindBossHealth();
+
+    // 보스 페이즈 표시 (1부터). Boss 파트의 페이즈 변경 델리게이트가 생기면 그 핸들러에서 부른다
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void SetBossPhase(int32 InPhaseNumber);
+
+    // 약점 노출 표시. Boss 파트의 약점 노출 델리게이트가 생기면 그 핸들러에서 부른다
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void SetBossWeakPointExposed(bool bInExposed);
+
+#pragma region Test Commands for MainHUDWidget
     // ---- 테스트용 콘솔 명령 (다른 파트 연동 전 더미 확인용, ` 키 콘솔에서 입력) ----
     UFUNCTION(Exec)
     void HUDTestHealth(float InCurrent, float InMax = 100.0f);
@@ -49,7 +74,9 @@ public:
 
     UFUNCTION(Exec)
     void HUDTestDamage();
+#pragma endregion
 
+#pragma region Test Commands for TeamStatusWidget
     // ---- 팀원 상태 테스트 ----
     // 팀원 줄 추가 (이미 있으면 이름 변경). 예: HUDTestTeamAdd 1 Alpha
     UFUNCTION(Exec)
@@ -75,6 +102,30 @@ public:
 
     UFUNCTION(Exec)
     void HUDTestTeamClear();
+#pragma endregion
+
+#pragma region Test Commands for BossHealthBarWidget
+    // ---- 보스 체력바 테스트 ----
+    // 더미 값으로 바 표시 (실제 바인딩은 해제). 예: HUDTestBossShow Golem
+    UFUNCTION(Exec)
+    void HUDTestBossShow(const FString& InName);
+
+    UFUNCTION(Exec)
+    void HUDTestBossHide();
+
+    UFUNCTION(Exec)
+    void HUDTestBossHealth(float InCurrent, float InMax = 1000.0f);
+
+    UFUNCTION(Exec)
+    void HUDTestBossPhase(int32 InPhaseNumber);
+
+    UFUNCTION(Exec)
+    void HUDTestBossWeakPoint(bool bInExposed);
+
+    // 내 폰을 뺀 가장 가까운 AHBCharacterBase의 HealthComponent에 실제로 바인딩 (델리게이트 경로 확인용)
+    UFUNCTION(Exec)
+    void HUDTestBossBindNearest();
+#pragma endregion
 
 protected:
     virtual void BeginPlay() override;
@@ -87,6 +138,44 @@ protected:
 private:
     void CreateMainHUDWidget();
     UTeamStatusWidget* GetTeamStatusPanel() const;
+
+    // ---- 로컬 플레이어 폰 체력 바인딩 ----
+    // 폰 변경 감지 시작 + 현재 폰에 바로 바인딩
+    void StartObservingPawn();
+    void StopObservingPawn();
+
+    // 소유 컨트롤러의 폰이 바뀜 (서버·클라이언트 모두 호출됨)
+    UFUNCTION()
+    void HandlePossessedPawnChanged(APawn* InOldPawn, APawn* InNewPawn);
+
+    // 새 폰의 HealthComponent에 바인딩 (이전 바인딩은 해제). AHBCharacterBase가 아니면 바인딩하지 않는다
+    void BindHealthToPawn(APawn* InPawn);
+    void UnbindHealth();
+
+    UFUNCTION()
+    void HandleHealthChanged(float InCurrentHP, float InMaxHP);
+
+    // 현재 바인딩된 체력 컴포넌트 (폰 파괴 시 자동으로 무효화)
+    TWeakObjectPtr<UHBHealthComponent> BoundHealthComponent;
+
+    // ---- 보스 체력 바인딩 ----
+    UBossHealthBarWidget* GetBossHealthPanel() const;
+
+    // 러시 단계 변경 감지 (보스 단계가 끝나면 보스 바인딩 해제). GameState가 AHBGameState가 아니면 생략
+    void StartObservingRushPhase();
+    void StopObservingRushPhase();
+
+    UFUNCTION()
+    void HandleRushPhaseChanged(EHBRushPhase InNewPhase);
+
+    UFUNCTION()
+    void HandleBossHealthChanged(float InCurrentHP, float InMaxHP);
+
+    // 바인딩된 보스 액터가 파괴되면 바를 숨김
+    UFUNCTION()
+    void HandleBossDestroyed(AActor* InDestroyedActor);
+
+    TWeakObjectPtr<UHBHealthComponent> BoundBossHealthComponent;
 
     UPROPERTY(Transient)
     TObjectPtr<UMainHUDWidget> MainHUDWidget;
