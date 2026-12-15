@@ -32,9 +32,24 @@ void UTeamMemberStatusWidget::UpdateHealth(float InCurrent, float InMax)
         MemberHealthBar->SetPercent(HealthPercent);
     }
 
+    const FText CurrentText = FText::AsNumber(FMath::CeilToInt(Clamped));
+    const FText MaxText = FText::AsNumber(FMath::CeilToInt(SafeMax));
+
+    if (MemberMaxHealthText)
+    {
+        MemberMaxHealthText->SetText(MaxText);
+    }
+
     if (MemberHealthText)
     {
-        MemberHealthText->SetText(FText::AsNumber(FMath::CeilToInt(Clamped)));
+        if (MemberMaxHealthText)
+        {
+            MemberHealthText->SetText(CurrentText);
+        }
+        else
+        {
+            MemberHealthText->SetText(FText::Format(NSLOCTEXT("TeamHUD", "HealthFormat", "{0} / {1}"), CurrentText, MaxText));
+        }
     }
 
     RefreshVisuals();

@@ -59,9 +59,14 @@ protected:
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UProgressBar> MemberHealthBar;
 
-    // "75" 같은 체력 숫자 (없어도 동작)
+    // 현재 체력 숫자 (없어도 동작)
+    // MemberMaxHealthText가 없으면 "75 / 100" 형식으로 최대 체력까지 함께 표시
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UTextBlock> MemberHealthText;
+
+    // 최대 체력 숫자 (없어도 동작, 메인 HUD의 MaxHealthText와 같은 방식)
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UTextBlock> MemberMaxHealthText;
 
     // 다운/구출 중일 때만 보이는 표시 묶음 (아이콘 등)
     UPROPERTY(meta = (BindWidgetOptional))
