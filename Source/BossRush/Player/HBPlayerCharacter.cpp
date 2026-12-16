@@ -35,6 +35,11 @@ static TAutoConsoleVariable<bool> CVarDrawAimPoint(
 	TEXT("hb.Player.DrawAimPoint"),
 	false,
 	TEXT("본인 캐릭터의 조준점을 구로 표시한다."));
+
+static TAutoConsoleVariable<bool> CVarLogCamera(
+	TEXT("hb.Player.LogCamera"),
+	false,
+	TEXT("본인 캐릭터의 스프링암 길이, 소켓 오프셋, FOV를 화면과 로그에 표시한다."));
 #endif
 
 AHBPlayerCharacter::AHBPlayerCharacter()
@@ -211,6 +216,36 @@ void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 	SpringArm->TargetArmLength = FMath::FInterpTo(SpringArm->TargetArmLength, TargetArmLength, DeltaSeconds, InterpSpeed);
 	SpringArm->SocketOffset = FMath::VInterpTo(SpringArm->SocketOffset, TargetOffset, DeltaSeconds, InterpSpeed);
 	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, InterpSpeed));
+
+	// SpringArm, SocketOffset, FOV값 로그로 확인
+#if ENABLE_DRAW_DEBUG
+	if (CVarLogCamera.GetValueOnGameThread())
+	{
+		// PIE에서는 모든 창이 GEngine 하나를 같이 쓰므로, 어느 창의 값인지 앞에 붙인다.
+		const TCHAR* NetLabel = (GetNetMode() == NM_Client) ? TEXT("Client") : TEXT("Server");
+
+		const FString Msg = FString::Printf(TEXT("[Camera][%s] Aim=%d Arm=%.1f/%.1f Offset=%s/%s FOV=%.1f/%.1f"),
+			NetLabel,
+			bIsAiming,
+			SpringArm->TargetArmLength, TargetArmLength,
+			*SpringArm->SocketOffset.ToCompactString(), *TargetOffset.ToCompactString(),
+			FollowCamera->FieldOfView, TargetFOV);
+
+		// 화면: 캐릭터마다 다른 키를 써서 매 프레임 자기 줄만 덮어쓴다.
+		// 같은 키를 쓰면 서버·클라이언트 창이 서로의 메시지를 덮어써 마지막에 Tick한 쪽(클라이언트)만 보인다.
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(static_cast<int32>(GetUniqueID()), 0.0f, FColor::Cyan, Msg);
+		}
+
+		// 로그 파일: 목표값에 다가가는 중일 때만 남긴다. 다 도착하면 멈춘다.
+		if (!FMath::IsNearlyEqual(SpringArm->TargetArmLength, TargetArmLength, 0.5f)
+			|| !FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetFOV, 0.1f))
+		{
+			UE_LOG(LogHBPlayer, Log, TEXT("%s"), *Msg);
+		}
+	}
+#endif
 }
 
 FVector AHBPlayerCharacter::GetAimPoint() const
