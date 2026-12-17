@@ -20,6 +20,20 @@ public:
 	// 컴포넌트 생성자
 	UHBStatComponent();
 
+	// 지정된 능력치의 기본값을 설정한다.
+	// 이미 등록된 능력치라면 기존 값을 변경한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat")
+	void SetBaseStat(EHBStat Stat, float Value);
+
+	// 지정된 능력치의 기본값을 조회한다.
+	// 데이터를 변경하지 않으므로 const 함수로 선언한다.
+	UFUNCTION(BlueprintPure, Category = "Stat")
+	float GetBaseStat(EHBStat Stat) const;
+
+	// 장비, 모드, 강화 등에서 발생하는 능력치 수정치를 추가한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat")
+	void AddModifier(const FHBStatModifier& Modifier);
+
 private:
 
 	/**
