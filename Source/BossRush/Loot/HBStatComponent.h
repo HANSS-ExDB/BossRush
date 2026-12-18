@@ -34,6 +34,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Stat")
 	void AddModifier(const FHBStatModifier& Modifier);
 
+	// 특정 능력치 수정치 하나를 제거한다.
+	// 제거에 성공하면 true, 실패하면 false를 반환한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat")
+	bool RemoveModifier(const FHBStatModifier& Modifier);
+
+	// 적용 중인 모든 능력치 수정치를 제거한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat")
+	void ClearModifiers();
+
+	// 기본 능력치에 모든 수정치를 적용한 최종 능력치를 반환한다.
+	UFUNCTION(BlueprintPure, Category = "Stat")
+	float GetFinalStat(EHBStat Stat) const;
+
 private:
 
 	/**

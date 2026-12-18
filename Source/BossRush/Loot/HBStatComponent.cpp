@@ -41,3 +41,71 @@ void UHBStatComponent::AddModifier(const FHBStatModifier& Modifier)
 	// 원본 수정치의 데이터를 복사하여 배열에 저장한다.
 	StatModifiers.Add(Modifier);
 }
+
+void UHBStatComponent::ClearModifiers()
+{
+	// 현재 적용 중인 모든 능력치 수정치를 제거한다.
+	// 기본 능력치는 유지된다.
+	StatModifiers.Reset();
+}
+
+bool UHBStatComponent::RemoveModifier(const FHBStatModifier& Modifier)
+{
+	// 현재 적용 중인 모든 능력치 수정치를 순회한다.
+	for (int32 i = 0; i < StatModifiers.Num(); i++)
+	{
+		// 현재 인덱스에 있는 수정치를 참조한다.
+		const FHBStatModifier& CurrentModifier = StatModifiers[i];
+
+		// 능력치 종류, 계산 방식, 수정 수치가 모두 같은지 확인한다.
+		if (CurrentModifier.Stat == Modifier.Stat &&
+			CurrentModifier.Op == Modifier.Op &&
+			CurrentModifier.Value == Modifier.Value)
+		{
+			// 일치하는 수정치를 배열에서 제거한다.
+			StatModifiers.RemoveAt(i);
+
+			// 제거 성공 후 함수를 종료한다.
+			return true;
+		}
+	}
+
+	// 일치하는 수정치를 찾지 못했다면 제거 실패를 반환한다.
+	return false;
+}
+
+float UHBStatComponent::GetFinalStat(EHBStat Stat) const
+{
+	// 요청받은 능력치의 기본값을 가져온다.
+	const float BaseValue = GetBaseStat(Stat);
+
+	// 덧셈 수정치를 누적하기 위한 변수
+	float AddValue = 0.0f;
+
+	// 곱셈 수정치를 누적하기 위한 변수
+	float MultiplyValue = 1.0f;
+
+	// 현재 적용 중인 모든 능력치 수정치를 순회한다.
+	for (const FHBStatModifier& Modifier : StatModifiers)
+	{
+		// 요청한 능력치와 다른 종류라면 다음 수정치로 넘어간다.
+		if (Modifier.Stat != Stat)
+		{
+			continue;
+		}
+
+		// 계산 방식이 덧셈이라면 수치를 더한다.
+		if (Modifier.Op == EHBModifierOp::Add)
+		{
+			AddValue += Modifier.Value;
+		}
+		// 계산 방식이 곱셈이라면 배율을 곱한다.
+		else if (Modifier.Op == EHBModifierOp::Multiply)
+		{
+			MultiplyValue *= Modifier.Value;
+		}
+	}
+
+	// 기본값에 덧셈 수정치를 합산한 후 곱셈 배율을 적용한다.
+	return (BaseValue + AddValue) * MultiplyValue;
+}
