@@ -1,0 +1,95 @@
+// HBWeaponComponent.h
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "HBWeaponComponent.generated.h"
+
+class AController;
+class AHBWeaponActor;
+struct FCollisionQueryParams;
+
+/**
+ * 장착한 무기의 사격을 처리하는 컴포넌트.
+ * - 무기 수치는 장착한 AHBWeaponActor의 UHBWeaponDataAsset에서 읽는다.
+ * - 클라이언트는 "한 발 쏘겠다"는 요청만 보내고, 트레이스와 피격 판정은 서버에서만 실행한다.
+ * - 피해 대상은 항상 총구 기준 트레이스로 확정한다. 카메라 트레이스는 조준점을 찾는 데만 쓴다.
+ * - 부위 배율은 적용하지 않는다. 피격 부위만 판정해 전달하고, 배율은 대상 HealthComponent가 처리한다.
+ * - 서버는 DataAsset의 FireRate(RPM)로 최소 발사 간격을 검사한다.
+ *
+ * 이번 단계 범위: 단발 사격. 연사, 탄약, 재장전, 반동, 탄퍼짐, 펠릿은 포함하지 않는다.
+ */
+UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
+class BOSSRUSH_API UHBWeaponComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UHBWeaponComponent();
+
+	// 액터나 컴포넌트의 변수를 네트워크로 복제할 때, 어떤 변수를 복제할지 등록하는 함수예요
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	
+	 // 장착 무기를 설정한다. 서버에서만 설정되며, 값은 클라이언트로 복제된다.
+	 // nullptr을 넣으면 장착 해제로 처리한다.
+	UFUNCTION(BlueprintCallable, Category = "Weapon")
+	void SetEquippedWeapon(AHBWeaponActor* InWeaponActor);
+
+	// 현재 장착한 무기 액터를 반환한다. 없으면 nullptr.
+	AHBWeaponActor* GetEquippedWeapon() const;
+
+	
+	 // 한 발 사격을 요청한다. 로컬 플레이어의 입력 처리 쪽에서 호출한다.
+	 // 클라이언트에서 호출하면 Server RPC로 서버에 전달되고,
+	 // 리슨 서버 호스트에서 호출하면 서버에서 바로 실행된다.
+	UFUNCTION(BlueprintCallable, Category = "Weapon")
+	void RequestFireSingleShot();
+
+protected:
+	
+	 // 클라이언트의 한 발 사격 요청을 서버로 전달한다.
+	 // 클라이언트가 계산한 조준점, 피격 대상, 피격 부위는 보내지 않는다.
+	 // 서버가 자신이 가진 정보로 다시 판정하고, 발사 간격도 서버에서 검사한다.
+	UFUNCTION(Server, Reliable)
+	void ServerFireSingleShot();
+
+	// 현재 장착한 무기. 서버에서 설정하고 클라이언트로 복제한다.
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
+	TObjectPtr<AHBWeaponActor> EquippedWeapon;
+
+	// true이면 서버 트레이스를 디버그 라인으로 표시한다. 테스트용. 
+	UPROPERTY(EditAnywhere, Category = "Weapon|Debug")
+	bool bDrawDebugTraces = false;
+
+	// 디버그 라인 표시 시간(초).
+	UPROPERTY(EditAnywhere, Category = "Weapon|Debug", meta = (ClampMin = "0.0", EditCondition = "bDrawDebugTraces"))
+	float DebugDrawDuration = 2.0f;
+
+private:
+	// 서버에서 실제 한 발을 판정하고 피해를 전달한다.
+	void PerformServerSingleShot();
+
+	 // Owner를 조종하는 컨트롤러의 시점(위치, 방향)을 얻는다.
+	 // 서버에서 얻는 값은 서버가 알고 있는 카메라 정보이며,
+	 // 원격 클라이언트의 실제 숄더 카메라 위치(카메라 붐 충돌 등)와 다를 수 있다.
+	bool TryGetAimViewPoint(FVector& OutViewLocation, FRotator& OutViewRotation) const;
+
+
+	 // Owner 위치에서 총구까지 막힌 곳이 없는지 확인한다.
+	 // 총구가 벽 안이나 벽 너머로 파고든 상태에서 총구 트레이스를 하지 않기 위해 사용한다.
+	bool IsMuzzlePathClear(const FVector& InMuzzleLocation, const FCollisionQueryParams& InParams) const;
+
+	// Owner와 장착 무기를 무시하고 피지컬 머티리얼을 반환하는 트레이스 설정을 만든다.
+	void BuildWeaponTraceParams(FCollisionQueryParams& OutParams) const;
+
+	// Owner에서 컨트롤러를 안전하게 가져온다.
+	AController* GetOwnerController() const;
+
+	// 1차 조준 트레이스 거리(cm).
+	static constexpr float AimTraceDistance = 10000.0f;
+
+	// 서버에서 다음 발사를 허용하는 월드 시간(초). 서버에서만 갱신한다.
+	double NextAllowedFireTime = 0.0;
+};
