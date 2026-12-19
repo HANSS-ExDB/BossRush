@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Core/HBCharacterBase.h"
+#include "Interfaces/HBAimProvider.h"
 #include "HBPlayerCharacter.generated.h"
 
 // 클래스 선언
@@ -21,7 +22,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, bool, bIsAiming)
  * 각 수치는 DA_Player_Default가 관리.
  */
 UCLASS()
-class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase
+class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase, public IHBAimProvider
 {
 	GENERATED_BODY()
 
@@ -37,12 +38,13 @@ public:
 	// Server->Client 변수 복제 규칙을 엔진에 등록하는 함수
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	// IHBAimProvider
 	UFUNCTION(BlueprintPure, Category = "Aim")
-	bool IsAiming() const { return bIsAiming; }
+	virtual bool IsAiming() const override { return bIsAiming; }
 
-	//
+	// IHBAimProvider. 카메라 화면 중앙이 가리키는 지점 (본인 클라이언트에서만 실제 카메라 기준)
 	UFUNCTION(BlueprintPure, Category = "Aim")
-	FVector GetAimPoint() const;
+	virtual FVector GetAimPoint() const override;
 
 	//
 	UPROPERTY(BlueprintAssignable, Category = "Aim")
