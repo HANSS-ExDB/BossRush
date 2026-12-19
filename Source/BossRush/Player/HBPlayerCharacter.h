@@ -25,6 +25,10 @@ class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase
 {
 	GENERATED_BODY()
 
+private:
+	// 서버에서 이동 플래그로 SetAiming 함수 호출로 조준 상태를 바꾸기 위해 friend 선언
+	friend class UHBPlayerMovementComponent;
+
 public:
 	AHBPlayerCharacter();
 

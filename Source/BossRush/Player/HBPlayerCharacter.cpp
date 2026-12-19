@@ -15,10 +15,10 @@
 #include "InputActionValue.h"
 #include "Player/HBPlayerInputConfig.h"
 #include "Player/HBPlayerStatsDataAsset.h"
-
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
+#include "Player/HBPlayerMovementComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
@@ -291,6 +291,12 @@ void AHBPlayerCharacter::ApplyPlayerStats()
 	// 서버, 클라이언트 모두 같은 이동속도로 적용.
 	GetCharacterMovement()->MaxWalkSpeed = PlayerStats->WalkSpeed;
 
+	// 조준 시 이동속도 배율 적용
+	if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->AimSpeedMultiplier = PlayerStats->ADSSpeedMultiplier;
+	}
+
 	// 기본 시점 카메라 값.
 	SpringArm->TargetArmLength = PlayerStats->HipArmLength;
 	SpringArm->SocketOffset = PlayerStats->HipSocketOffset;
@@ -299,6 +305,15 @@ void AHBPlayerCharacter::ApplyPlayerStats()
 
 void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 {
+	// 본인 화면에서만 이동 컴포넌트에 알린다. 이 값이 이동 플래그로 서버에 간다.
+	if (IsLocallyControlled())
+	{
+		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			Movement->SetWantsToAim(bNewIsAiming);
+		}
+	}
+
 	// 상태가 같으면 굳이 전환할 이유가 없음
 	// 조준하고 있는데 조준하고 싶다..?
 	if (bIsAiming == bNewIsAiming)
