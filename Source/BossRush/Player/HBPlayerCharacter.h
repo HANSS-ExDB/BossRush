@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Core/HBCharacterBase.h"
+#include "Interfaces/HBAimProvider.h"
 #include "HBPlayerCharacter.generated.h"
 
 // 클래스 선언
@@ -13,16 +14,41 @@ class UHBPlayerInputConfig;		// 플레이어 입력
 class UHBPlayerStatsDataAsset;	// 플레이어 스탯 데이터 에셋
 struct FInputActionValue;		// 입력 액션 값
 
+// 조준 상태가 바뀔 때 Broadcast (UI 바인딩, 모든 머신)
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, bool, bIsAiming);
+
 /**
- * 
+ * 플레이어 캐릭터 (3인칭, 숄더뷰). 이동/시점/점프/조준/입력/카메라
+ * 각 수치는 DA_Player_Default가 관리.
  */
 UCLASS()
-class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase
+class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase, public IHBAimProvider
 {
 	GENERATED_BODY()
 
+private:
+	// 서버에서 이동 플래그로 SetAiming 함수 호출로 조준 상태를 바꾸기 위해 friend 선언
+	friend class UHBPlayerMovementComponent;
+
 public:
 	AHBPlayerCharacter();
+
+	// 카메라 보간을 위한 Tick
+	virtual void Tick(float DeltaSeconds) override;
+	// Server->Client 변수 복제 규칙을 엔진에 등록하는 함수
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// IHBAimProvider
+	UFUNCTION(BlueprintPure, Category = "Aim")
+	virtual bool IsAiming() const override { return bIsAiming; }
+
+	// IHBAimProvider. 카메라 화면 중앙이 가리키는 지점 (본인 클라이언트에서만 실제 카메라 기준)
+	UFUNCTION(BlueprintPure, Category = "Aim")
+	virtual FVector GetAimPoint() const override;
+
+	//
+	UPROPERTY(BlueprintAssignable, Category = "Aim")
+	FOnAimStateChanged OnAimStateChanged;
 
 protected:
 	virtual void BeginPlay() override;
@@ -47,12 +73,31 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Data")
 	TObjectPtr<UHBPlayerInputConfig> InputConfig;
 
+	// 조준 상태
+	UPROPERTY(ReplicatedUsing = OnRep_IsAiming, VisibleInstanceOnly, BlueprintReadOnly, Category = "Aim")
+	bool bIsAiming = false;
+
+	// bIsAiming이 Replicated된 후 호출되는 함수
+	UFUNCTION()
+	void OnRep_IsAiming();
+
+	UFUNCTION(Server, Reliable)
+	void Server_SetAiming(bool bNewIsAiming);
+
 private:
 	// PlayerStats의 이동 속도, 기본 시점 카메라 값을 컴포넌트에 넣는다.
 	void ApplyPlayerStats();
+
+	// 조준 상태 변경. 클라이언트에서 호출 시, Server에 알린다.
+	void SetAiming(bool bNewIsAiming);
+
+	// Spring Arm, Offset, FOV값을 조준 상태에 맞는 값으로 보간한다.
+	void UpdateCamera(float DeltaSeconds);
 
 	void Input_Move(const FInputActionValue& Value);
 	void Input_Look(const FInputActionValue& Value);
 	void Input_JumpStarted();
 	void Input_JumpCompleted();
+	void Input_AimStarted();
+	void Input_AimCompleted();
 };
