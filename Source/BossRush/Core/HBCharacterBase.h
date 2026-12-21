@@ -17,7 +17,8 @@ class BOSSRUSH_API AHBCharacterBase : public ACharacter, public IHBDamageable
 	GENERATED_BODY()
 
 public:
-	AHBCharacterBase();
+	/** 하위 클래스가 CharacterMovementComponent 등 기본 서브오브젝트 클래스를 바꿀 수 있도록 ObjectInitializer를 받는다. */
+	AHBCharacterBase(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 	/** IHBDamageable. 기본 동작은 HealthComponent로 그대로 넘긴다. 약점 개폐 같은 처리는 하위 클래스에서 덮어쓴다. */
 	virtual void ApplyDamage(const FHBDamageInfo& DamageInfo) override;

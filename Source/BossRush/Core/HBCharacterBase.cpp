@@ -1,7 +1,8 @@
 #include "Core/HBCharacterBase.h"
 #include "Core/HBHealthComponent.h"
 
-AHBCharacterBase::AHBCharacterBase()
+AHBCharacterBase::AHBCharacterBase(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
 	HealthComponent = CreateDefaultSubobject<UHBHealthComponent>(TEXT("HealthComponent"));
 }
