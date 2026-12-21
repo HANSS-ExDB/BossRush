@@ -40,6 +40,15 @@ public:
 	UFUNCTION(Exec)
 	void HBNextBoss();
 
+	// TEMP(Test): 2주차 소생 테스트용. Player 파트가 IA_Interact를 RequestInteract/RequestStopInteract에 연결하면 지운다.
+	/** 가장 가까운 상호작용 대상(다운된 동료)에 RequestInteract. 거리는 서버가 확인 */
+	UFUNCTION(Exec)
+	void HBInteract();
+
+	/** RequestStopInteract */
+	UFUNCTION(Exec)
+	void HBStopInteract();
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void Server_SetReady(bool bNewIsReady);
