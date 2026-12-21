@@ -19,6 +19,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Interact")
 	void RequestInteract(AActor* Target);
 
+	// TEMP(Test): 1주차 단계 전환 테스트용 콘솔 명령. 커밋 전에 지울지 확인한다.
+	/** HBReady 1 / HBReady 0 */
+	UFUNCTION(Exec)
+	void HBReady(bool bNewIsReady);
+
+	/** 호스트 전용. Hub → Ready */
+	UFUNCTION(Exec)
+	void HBStartReady();
+
+	/** 호스트 전용. 보스 처치 알림 */
+	UFUNCTION(Exec)
+	void HBBossDefeated();
+
+	/** 호스트 전용. Maintenance → Boss */
+	UFUNCTION(Exec)
+	void HBNextBoss();
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void Server_SetReady(bool bNewIsReady);

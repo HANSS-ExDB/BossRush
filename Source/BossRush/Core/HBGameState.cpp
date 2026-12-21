@@ -1,5 +1,8 @@
 #include "Core/HBGameState.h"
+#include "BossRush.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "UnrealEngine.h"
 
 void AHBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -18,9 +21,15 @@ void AHBGameState::SetRushPhase(EHBRushPhase NewPhase, float NewPhaseEndServerTi
 		return;
 	}
 
+	const bool bPhaseChanged = RushPhase != NewPhase;
 	PhaseEndServerTime = NewPhaseEndServerTime;
 	RushPhase = NewPhase;
-	OnRep_RushPhase();
+
+	// 같은 단계 안에서 끝 시간만 바뀔 때(카운트다운 시작·취소)는 클라이언트 OnRep도 불리지 않으므로 호스트도 부르지 않는다.
+	if (bPhaseChanged)
+	{
+		OnRep_RushPhase();
+	}
 }
 
 void AHBGameState::SetCurrentBossIndex(int32 NewIndex)
@@ -41,5 +50,8 @@ void AHBGameState::SetRushId(const FGuid& NewRushId)
 
 void AHBGameState::OnRep_RushPhase()
 {
+	UE_LOG(LogHBRush, Log, TEXT("[%s] 러시 단계 → %s (BossIndex %d, RushId %s)"),
+		*GetDebugStringForWorld(GetWorld()), *UEnum::GetValueAsString(RushPhase), CurrentBossIndex, *RushId.ToString());
+
 	OnRushPhaseChanged.Broadcast(RushPhase);
 }
