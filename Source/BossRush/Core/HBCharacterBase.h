@@ -4,16 +4,18 @@
 #include "GameFramework/Character.h"
 #include "GameplayTagContainer.h"
 #include "Interfaces/HBDamageable.h"
+#include "Interfaces/HBInteractable.h"
 #include "HBCharacterBase.generated.h"
 
+class AHBPlayerState;
 class UHBHealthComponent;
 
 /**
- * 플레이어·보스·잡몹 캐릭터의 공통 베이스. 체력 컴포넌트와 피해 전달만 가진다.
+ * 플레이어·보스·잡몹 캐릭터의 공통 베이스. 체력 컴포넌트, 피해 전달, 다운된 플레이어 소생(상호작용)을 가진다.
  * 이동, 카메라, AI는 각 파트의 하위 클래스에서 만든다.
  */
 UCLASS(Abstract)
-class BOSSRUSH_API AHBCharacterBase : public ACharacter, public IHBDamageable
+class BOSSRUSH_API AHBCharacterBase : public ACharacter, public IHBDamageable, public IHBInteractable
 {
 	GENERATED_BODY()
 
@@ -23,6 +25,12 @@ public:
 
 	/** IHBDamageable. 기본 동작은 HealthComponent로 그대로 넘긴다. 약점 개폐 같은 처리는 하위 클래스에서 덮어쓴다. */
 	virtual void ApplyDamage(const FHBDamageInfo& DamageInfo) override;
+
+	/** IHBInteractable. 다운된 플레이어에게 살아 있는 다른 플레이어가 소생을 건다. 보스·잡몹은 항상 false */
+	virtual bool CanInteract(const APawn* Interactor) const override;
+	virtual void Interact(APawn* Interactor) override;
+	virtual void StopInteract(APawn* Interactor) override;
+	virtual FText GetInteractionText(const APawn* Interactor) const override;
 
 	UHBHealthComponent* GetHealthComponent() const { return HealthComponent; }
 
@@ -42,6 +50,18 @@ public:
 	void SetStateTag(FGameplayTag Tag, bool bEnabled);
 
 protected:
+	virtual void BeginPlay() override;
+
+	/**
+	 * 체력 0 (서버, HealthComponent->OnHealthDepleted). 플레이어면 GameMode에 다운 처리를 맡긴다.
+	 * 보스·잡몹은 하위 클래스가 덮어써서 사망 처리를 한다.
+	 */
+	UFUNCTION()
+	virtual void HandleHealthDepleted(const FHBDamageInfo& LastDamage);
+
+	/** 플레이어가 조종 중이면 그 PlayerState (보스·잡몹은 nullptr) */
+	AHBPlayerState* GetHBPlayerState() const;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UHBHealthComponent> HealthComponent;
 

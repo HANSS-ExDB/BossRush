@@ -1,5 +1,8 @@
 #include "Core/HBPlayerState.h"
+#include "BossRush.h"
 #include "Net/UnrealNetwork.h"
+#include "Engine/World.h"
+#include "UnrealEngine.h"
 
 void AHBPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -48,5 +51,6 @@ void AHBPlayerState::OnRep_IsReady()
 
 void AHBPlayerState::OnRep_LifeState()
 {
+	UE_LOG(LogHBRush, Log, TEXT("[%s] 생존 상태: %s → %s"), *GetDebugStringForWorld(GetWorld()), *GetPlayerName(), *UEnum::GetValueAsString(LifeState));
 	OnLifeStateChanged.Broadcast(this, LifeState);
 }

@@ -27,6 +27,9 @@ public:
 	/** 서버에서만 호출된다. */
 	virtual void Interact(APawn* Interactor) = 0;
 
+	/** 서버에서만 호출된다. 홀드형 상호작용(소생)에서 키를 떼면 부른다. 즉시형(보상 상자)은 덮어쓰지 않아도 된다. */
+	virtual void StopInteract(APawn* Interactor) {}
+
 	/** 화면에 보여 줄 안내 문구 (예: "소생", "보상 상자 열기") */
 	virtual FText GetInteractionText(const APawn* Interactor) const = 0;
 };

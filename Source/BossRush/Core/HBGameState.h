@@ -25,6 +25,9 @@ public:
 	/** 서버 전용. 러시를 시작할 때 새 ID를 만든다 (보상 중복 저장 방지). */
 	void SetRushId(const FGuid& NewRushId);
 
+	/** 서버 전용. Result로 바꾸기 전에 넣는다 (true 성공, false 실패). */
+	void SetRushCleared(bool bNewRushCleared);
+
 	UFUNCTION(BlueprintPure, Category = "Rush")
 	EHBRushPhase GetRushPhase() const { return RushPhase; }
 
@@ -37,6 +40,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Rush")
 	FGuid GetRushId() const { return RushId; }
+
+	/** Result 단계에서 성공(true)인지 실패(false)인지. 출격 때 false로 초기화 */
+	UFUNCTION(BlueprintPure, Category = "Rush")
+	bool IsRushCleared() const { return bRushCleared; }
 
 	UPROPERTY(BlueprintAssignable, Category = "Rush")
 	FOnRushPhaseChanged OnRushPhaseChanged;
@@ -56,4 +63,7 @@ protected:
 
 	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Rush")
 	FGuid RushId;
+
+	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Rush")
+	bool bRushCleared = false;
 };
