@@ -31,7 +31,8 @@ private:
 	friend class UHBPlayerMovementComponent;
 
 public:
-	AHBPlayerCharacter();
+	// 이동 컴포넌트를 UHBPlayerMovementComponent로 바꾸기 위해 ObjectInitializer를 받는다.
+	AHBPlayerCharacter(const FObjectInitializer& ObjectInitializer);
 
 	// 카메라 보간을 위한 Tick
 	virtual void Tick(float DeltaSeconds) override;
@@ -81,14 +82,12 @@ protected:
 	UFUNCTION()
 	void OnRep_IsAiming();
 
-	UFUNCTION(Server, Reliable)
-	void Server_SetAiming(bool bNewIsAiming);
-
 private:
 	// PlayerStats의 이동 속도, 기본 시점 카메라 값을 컴포넌트에 넣는다.
 	void ApplyPlayerStats();
 
-	// 조준 상태 변경. 클라이언트에서 호출 시, Server에 알린다.
+	// 조준 상태 변경. 본인 클라이언트에서는 이동 컴포넌트에도 알려, 그 값이 이동 플래그로 서버에 간다.
+	// 서버에서는 UHBPlayerMovementComponent::UpdateFromCompressedFlags가 이 함수를 부른다.
 	void SetAiming(bool bNewIsAiming);
 
 	// Spring Arm, Offset, FOV값을 조준 상태에 맞는 값으로 보간한다.
