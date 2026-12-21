@@ -5,6 +5,8 @@
 #include "Types/HBItemTypes.h"
 #include "HBStatComponent.generated.h"
 
+class UHBItemDefinition;
+
 /**
  * 캐릭터 및 장비의 능력치를 관리하는 컴포넌트
  * 기본 능력치와 능력치 수정치를 저장하고
@@ -47,6 +49,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Stat")
 	float GetFinalStat(EHBStat Stat) const;
 
+	// ==========================================
+	// 아이템 능력치 연동
+	// ==========================================
+
+	// 아이템 데이터 에셋에 저장된 모든 능력치 수정치를 적용한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat|Item")
+	void ApplyItemModifiers(const UHBItemDefinition* ItemDefinition);
+
+	// 아이템 데이터 에셋에 저장된 능력치 수정치를 제거한다.
+	UFUNCTION(BlueprintCallable, Category = "Stat|Item")
+	void RemoveItemModifiers(const UHBItemDefinition* ItemDefinition);
+
 private:
 
 	/**
@@ -68,3 +82,6 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Stat")
 	TArray<FHBStatModifier> StatModifiers;
 };
+
+
+

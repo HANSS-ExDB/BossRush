@@ -1,4 +1,5 @@
 #include "Loot/HBStatComponent.h"
+#include "Loot/HBItemDefinition.h"
 
 UHBStatComponent::UHBStatComponent()
 {
@@ -108,4 +109,63 @@ float UHBStatComponent::GetFinalStat(EHBStat Stat) const
 
 	// 기본값에 덧셈 수정치를 합산한 후 곱셈 배율을 적용한다.
 	return (BaseValue + AddValue) * MultiplyValue;
+}
+
+void UHBStatComponent::ApplyItemModifiers(
+	const UHBItemDefinition* ItemDefinition)
+{
+	// 전달받은 아이템 데이터 에셋이 유효한지 확인한다.
+	if (!IsValid(ItemDefinition))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("ApplyItemModifiers : Invalid ItemDefinition"));
+
+		return;
+	}
+
+	// 아이템에 저장된 모든 능력치 수정치를 순회한다.
+	for (const FHBStatModifier& Modifier : ItemDefinition->StatModifiers)
+	{
+		// 기존에 구현한 함수를 이용해 수정치를 추가한다.
+		AddModifier(Modifier);
+	}
+
+	// 적용한 아이템 ID와 수정치 개수를 출력한다.
+	UE_LOG(LogTemp, Log,
+		TEXT("Apply Item : %s / Modifier Count : %d"),
+		*ItemDefinition->ItemId.ToString(),
+		ItemDefinition->StatModifiers.Num());
+}
+
+
+void UHBStatComponent::RemoveItemModifiers(
+	const UHBItemDefinition* ItemDefinition)
+{
+	// 전달받은 아이템 데이터 에셋이 유효한지 확인한다.
+	if (!IsValid(ItemDefinition))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("RemoveItemModifiers : Invalid ItemDefinition"));
+
+		return;
+	}
+
+	// 실제 제거한 수정치 개수를 기록한다.
+	int32 RemovedCount = 0;
+
+	// 아이템에 저장된 모든 능력치 수정치를 순회한다.
+	for (const FHBStatModifier& Modifier : ItemDefinition->StatModifiers)
+	{
+		// 기존에 구현한 함수를 이용해 일치하는 수정치를 제거한다.
+		if (RemoveModifier(Modifier))
+		{
+			RemovedCount++;
+		}
+	}
+
+	// 제거한 아이템 ID와 실제 제거된 수정치 개수를 출력한다.
+	UE_LOG(LogTemp, Log,
+		TEXT("Remove Item : %s / Removed Count : %d"),
+		*ItemDefinition->ItemId.ToString(),
+		RemovedCount);
 }
