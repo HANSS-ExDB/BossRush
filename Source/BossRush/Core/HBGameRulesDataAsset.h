@@ -4,6 +4,8 @@
 #include "Engine/DataAsset.h"
 #include "HBGameRulesDataAsset.generated.h"
 
+class UDataTable;
+
 /** 인원·다운·소생 규칙 (DA_GameRules, 개발용 DA_GameRules_Dev). AHBGameMode가 읽는다. */
 UCLASS(BlueprintType)
 class BOSSRUSH_API UHBGameRulesDataAsset : public UPrimaryDataAsset
@@ -42,4 +44,8 @@ public:
 	/** 상호작용 거리 (cm). 서버는 1.2배까지 허용 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Interact", meta = (ClampMin = "0.0"))
 	float MaxInteractDistance = 300.0f;
+
+	/** 부위 배율 표 (DT_HitZoneMultiplier, 행 구조 FHBHitZoneMultiplierRow, 행 이름 = EHBHitZone 이름). 비어 있으면 배율 1 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage", meta = (RequiredAssetDataTags = "RowStructure=/Script/BossRush.HBHitZoneMultiplierRow"))
+	TObjectPtr<UDataTable> HitZoneMultiplierTable;
 };

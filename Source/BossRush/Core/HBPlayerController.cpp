@@ -4,6 +4,7 @@
 #include "Core/HBGameState.h"
 #include "Core/HBPlayerState.h"
 #include "Engine/World.h"
+#include "Interfaces/HBInteractable.h"
 
 void AHBPlayerController::SetReady(bool bNewIsReady)
 {
@@ -13,6 +14,11 @@ void AHBPlayerController::SetReady(bool bNewIsReady)
 void AHBPlayerController::RequestInteract(AActor* Target)
 {
 	Server_Interact(Target);
+}
+
+void AHBPlayerController::RequestStopInteract()
+{
+	Server_StopInteract();
 }
 
 void AHBPlayerController::Server_SetReady_Implementation(bool bNewIsReady)
@@ -42,7 +48,46 @@ void AHBPlayerController::Server_SetReady_Implementation(bool bNewIsReady)
 
 void AHBPlayerController::Server_Interact_Implementation(AActor* Target)
 {
-	// TODO(Core): IHBInteractable 구현 여부, 거리(MaxInteractDistance × 1.2), CanInteract 재확인 후 Interact
+	AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>();
+	APawn* MyPawn = GetPawn();
+	IHBInteractable* Interactable = Cast<IHBInteractable>(Target);
+	if (!HBGameMode || !MyPawn || !Interactable)
+	{
+		UE_LOG(LogHBRush, Log, TEXT("상호작용 거부: 폰 없음 또는 대상이 IHBInteractable이 아님 (%s)"), *GetNameSafe(Target));
+		return;
+	}
+
+	// 서버 재검증: 클라이언트가 보낸 대상·거리는 믿지 않는다.
+	if (!HBGameMode->IsWithinInteractDistance(MyPawn, Target))
+	{
+		UE_LOG(LogHBRush, Log, TEXT("상호작용 거부: 거리 초과 (%s, %.0f cm)"), *GetNameSafe(Target), FVector::Dist(MyPawn->GetActorLocation(), Target->GetActorLocation()));
+		return;
+	}
+	if (!Interactable->CanInteract(MyPawn))
+	{
+		UE_LOG(LogHBRush, Log, TEXT("상호작용 거부: 지금 상호작용할 수 없음 (%s)"), *GetNameSafe(Target));
+		return;
+	}
+
+	// 이전 홀드가 남아 있으면 먼저 멈춘다.
+	Server_StopInteract_Implementation();
+
+	CurrentInteractTarget = Target;
+	Interactable->Interact(MyPawn);
+}
+
+void AHBPlayerController::Server_StopInteract_Implementation()
+{
+	AActor* Target = CurrentInteractTarget.Get();
+	CurrentInteractTarget.Reset();
+
+	if (IHBInteractable* Interactable = Cast<IHBInteractable>(Target))
+	{
+		if (APawn* MyPawn = GetPawn())
+		{
+			Interactable->StopInteract(MyPawn);
+		}
+	}
 }
 
 // ---- TEMP(Test): 1주차 단계 전환 테스트용. 커밋 전에 지울지 확인한다. ----

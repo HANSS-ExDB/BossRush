@@ -12,6 +12,7 @@ void AHBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(AHBGameState, CurrentBossIndex);
 	DOREPLIFETIME(AHBGameState, PhaseEndServerTime);
 	DOREPLIFETIME(AHBGameState, RushId);
+	DOREPLIFETIME(AHBGameState, bRushCleared);
 }
 
 void AHBGameState::SetRushPhase(EHBRushPhase NewPhase, float NewPhaseEndServerTime)
@@ -48,10 +49,18 @@ void AHBGameState::SetRushId(const FGuid& NewRushId)
 	}
 }
 
+void AHBGameState::SetRushCleared(bool bNewRushCleared)
+{
+	if (HasAuthority())
+	{
+		bRushCleared = bNewRushCleared;
+	}
+}
+
 void AHBGameState::OnRep_RushPhase()
 {
-	UE_LOG(LogHBRush, Log, TEXT("[%s] 러시 단계 → %s (BossIndex %d, RushId %s)"),
-		*GetDebugStringForWorld(GetWorld()), *UEnum::GetValueAsString(RushPhase), CurrentBossIndex, *RushId.ToString());
+	UE_LOG(LogHBRush, Log, TEXT("[%s] 러시 단계 → %s (BossIndex %d, RushId %s, Cleared %d)"),
+		*GetDebugStringForWorld(GetWorld()), *UEnum::GetValueAsString(RushPhase), CurrentBossIndex, *RushId.ToString(), bRushCleared ? 1 : 0);
 
 	OnRushPhaseChanged.Broadcast(RushPhase);
 }

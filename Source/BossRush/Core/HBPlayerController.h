@@ -19,6 +19,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Interact")
 	void RequestInteract(AActor* Target);
 
+	/** 상호작용 중지 요청 (로컬에서 호출). 홀드형(소생)에서 키를 뗄 때 */
+	UFUNCTION(BlueprintCallable, Category = "Interact")
+	void RequestStopInteract();
+
 	// TEMP(Test): 1주차 단계 전환 테스트용 콘솔 명령. 커밋 전에 지울지 확인한다.
 	/** HBReady 1 / HBReady 0 */
 	UFUNCTION(Exec)
@@ -42,4 +46,10 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void Server_Interact(AActor* Target);
+
+	UFUNCTION(Server, Reliable)
+	void Server_StopInteract();
+
+	/** 서버 전용. 지금 상호작용 중인 대상 (홀드를 멈출 때 쓴다) */
+	TWeakObjectPtr<AActor> CurrentInteractTarget;
 };
