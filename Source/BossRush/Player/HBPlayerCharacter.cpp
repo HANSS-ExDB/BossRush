@@ -17,8 +17,8 @@
 #include "Player/HBPlayerStatsDataAsset.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
-#include "Net/UnrealNetwork.h"
 #include "Player/HBPlayerMovementComponent.h"
+#include "Types/HBGameplayTags.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
@@ -90,13 +90,6 @@ void AHBPlayerCharacter::Tick(float DeltaSeconds)
 #endif
 }
 
-void AHBPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-
-	DOREPLIFETIME_CONDITION(AHBPlayerCharacter, bIsAiming, COND_SkipOwner);
-}
-
 void AHBPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -155,6 +148,12 @@ void AHBPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		Input->BindAction(InputConfig->AimAction, ETriggerEvent::Completed, this, &ThisClass::Input_AimCompleted);
 		Input->BindAction(InputConfig->AimAction, ETriggerEvent::Canceled, this, &ThisClass::Input_AimCompleted);
 	}
+
+	// 재장전
+	if (InputConfig->ReloadAction)
+	{
+		Input->BindAction(InputConfig->ReloadAction, ETriggerEvent::Started, this, &ThisClass::Input_ReloadStarted);
+	}
 }
 
 void AHBPlayerCharacter::PawnClientRestart()
@@ -185,15 +184,68 @@ void AHBPlayerCharacter::PawnClientRestart()
 	}
 }
 
-void AHBPlayerCharacter::OnRep_IsAiming()
+bool AHBPlayerCharacter::IsAiming() const
+{
+	// 본인 화면은 본인 입력이 기준이다. 서버에서 돌아오는 태그는 지연만큼 늦은 값일 수 있다.
+	if (IsLocallyControlled())
+	{
+		if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			return Movement->WantsToAim();
+		}
+	}
+
+	// 서버(원격 플레이어)와 다른 사람 화면은 서버가 정한 태그가 기준이다.
+	return HasStateTag(HBGameplayTags::State_Player_Aiming);
+}
+
+void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
+{
+	Super::OnStateTagChanged(Tag, bEnabled);
+
+	if (Tag == HBGameplayTags::State_Player_Aiming)
+	{
+		// 본인 클라이언트는 조준 화면을 본인 입력으로 이미 바꿨다 (SetAiming). 서버에서 온 값은 무시한다 (예전 COND_SkipOwner 역할).
+		// 예) 조준 키를 빠르게 눌렀다 떼면 서버의 "켜짐"이 뒤늦게 와도 조준이 다시 켜지지 않는다.
+		if (IsLocallyControlled() && !HasAuthority())
+		{
+			return;
+		}
+
+		ApplyAimState(bEnabled);
+	}
+}
+
+void AHBPlayerCharacter::ApplyAimState(bool bAiming)
 {
 	// 조준 중에는 이동 방향 대신 카메라(컨트롤러) 방향을 바라본다.
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->bOrientRotationToMovement = !bIsAiming;		// 조준 O: 카메라 방향, 조준 X: 이동 방향
-	Movement->bUseControllerDesiredRotation = bIsAiming;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
+	Movement->bOrientRotationToMovement = !bAiming;		// 조준 O: 카메라 방향, 조준 X: 이동 방향
+	Movement->bUseControllerDesiredRotation = bAiming;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
 
-	// bIsAiming 상태를 같은 머신 내에서 연결된 다른 함수 모든 곳으로 전달.
-	OnAimStateChanged.Broadcast(bIsAiming);
+	// 조준 상태를 같은 머신 내에서 연결된 다른 함수 모든 곳으로 전달.
+	OnAimStateChanged.Broadcast(bAiming);
+}
+
+bool AHBPlayerCharacter::CanAim() const
+{
+	// 재장전 중에는 조준할 수 없다 (기준: 재장전하면 조준 해제).
+	// 다운 등 다른 조건은 해당 작업 때 여기에 추가한다.
+	if (IsReloading() && !CanAimWhileReloading())
+	{
+		return false;
+	}
+	return true;
+}
+
+bool AHBPlayerCharacter::CanAimWhileReloading() const
+{
+	return false;
+}
+
+bool AHBPlayerCharacter::IsReloading() const
+{
+	return false;
 }
 
 void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
@@ -203,11 +255,13 @@ void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 		return;
 	}
 
+	const bool bAiming = IsAiming();
+
 	// SpringArm, SocketOffset, FOV, 보간 속도
 	// ADS: 조준 O, Hip: 조준 X
-	const float TargetArmLength = bIsAiming ? PlayerStats->ADSArmLength : PlayerStats->HipArmLength;
-	const FVector TargetOffset = bIsAiming ? PlayerStats->ADSSocketOffset : PlayerStats->HipSocketOffset;
-	const float TargetFOV = bIsAiming ? PlayerStats->ADSFOV : PlayerStats->HipFOV;
+	const float TargetArmLength = bAiming ? PlayerStats->ADSArmLength : PlayerStats->HipArmLength;
+	const FVector TargetOffset = bAiming ? PlayerStats->ADSSocketOffset : PlayerStats->HipSocketOffset;
+	const float TargetFOV = bAiming ? PlayerStats->ADSFOV : PlayerStats->HipFOV;
 	const float InterpSpeed = PlayerStats->CameraInterpSpeed;
 
 	SpringArm->TargetArmLength = FMath::FInterpTo(SpringArm->TargetArmLength, TargetArmLength, DeltaSeconds, InterpSpeed);
@@ -223,7 +277,7 @@ void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 
 		const FString Msg = FString::Printf(TEXT("[Camera][%s] Aim=%d Arm=%.1f/%.1f Offset=%s/%s FOV=%.1f/%.1f"),
 			NetLabel,
-			bIsAiming,
+			bAiming,
 			SpringArm->TargetArmLength, TargetArmLength,
 			*SpringArm->SocketOffset.ToCompactString(), *TargetOffset.ToCompactString(),
 			FollowCamera->FieldOfView, TargetFOV);
@@ -305,28 +359,29 @@ void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 	// 본인 화면에서만 이동 컴포넌트에 알린다. 이 값이 이동 플래그로 서버에 간다.
 	if (IsLocallyControlled())
 	{
+		const bool bWasAiming = IsAiming();
+
 		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
 		{
 			Movement->SetWantsToAim(bNewIsAiming);
 		}
+
+		// 원격 클라이언트의 본인 화면: 태그는 서버가 정하고 복제해 준다. 화면(몸 방향, 카메라)만 입력대로 바로 바꾼다.
+		// 태그를 여기서 바꾸지 않는 이유: 서버의 늦은 값으로 태그가 남아 있으면 SetStateTag가 "이미 같은 값"으로 보고 넘어가 화면이 안 바뀔 수 있다.
+		if (!HasAuthority())
+		{
+			if (bWasAiming != bNewIsAiming)
+			{
+				ApplyAimState(bNewIsAiming);
+			}
+			return;
+		}
 	}
 
-	// 상태가 같으면 굳이 전환할 이유가 없음
-	// 조준하고 있는데 조준하고 싶다..?
-	if (bIsAiming == bNewIsAiming)
-	{
-		return;
-	}
-
-	// 만약 이 코드가 서버에서 실행되면 엔진이 다른 클라이언트에게 복제해줌.
-	// 그러나, 클라이언트가 이 코드를 실행하면 해당 클라이언트만 변수 값이 바뀜.
-	bIsAiming = bNewIsAiming;
-
-	// 조준 상태가 바뀌었으니, 조준 상태에 맞는 동작을 수행한다.
-	OnRep_IsAiming();
-
-	// 서버에 따로 RPC를 보내지 않는다. 위에서 넣은 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
-	// 서버의 UpdateFromCompressedFlags가 이 함수를 불러 bIsAiming을 바꾼다. 그 값이 다른 클라이언트에 복제된다.
+	// 서버 (리슨 서버 호스트 포함): 태그를 바꾸면 OnStateTagChanged → ApplyAimState가 불리고, 다른 클라이언트에 복제된다.
+	// 서버에 따로 RPC를 보내지 않는다. 클라이언트의 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
+	// 서버의 UpdateFromCompressedFlags가 이 함수를 부른다.
+	SetStateTag(HBGameplayTags::State_Player_Aiming, bNewIsAiming);
 }
 
 void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
@@ -365,10 +420,27 @@ void AHBPlayerCharacter::Input_JumpCompleted()
 
 void AHBPlayerCharacter::Input_AimStarted()
 {
+	if (!CanAim())
+	{
+		return;
+	}
 	SetAiming(true);
 }
 
 void AHBPlayerCharacter::Input_AimCompleted()
 {
 	SetAiming(false);
+}
+
+void AHBPlayerCharacter::Input_ReloadStarted()
+{
+	// 재장전을 시작하면 조준을 푼다.
+	// 재장전이 끝났을 때 조준 키를 계속 누르고 있어도 다시 조준하지 않는다. 키를 다시 눌러야 한다.
+	if (!CanAimWhileReloading())
+	{
+		SetAiming(false);
+	}
+
+	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 Reload()를 부른다.
+	// 탄창이 가득 차 재장전이 시작되지 않는 경우에는 조준을 풀지 않도록, Reload() 결과를 보고 푸는 것으로 바꾼다.
 }

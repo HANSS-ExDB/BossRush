@@ -36,12 +36,11 @@ public:
 
 	// 카메라 보간을 위한 Tick
 	virtual void Tick(float DeltaSeconds) override;
-	// Server->Client 변수 복제 규칙을 엔진에 등록하는 함수
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	// IHBAimProvider
+	// IHBAimProvider. 조준 상태는 상태 태그 State.Player.Aiming이다.
+	// 본인 클라이언트에서는 서버보다 먼저 반영된 본인 입력(이동 컴포넌트의 WantsToAim)을 돌려준다.
 	UFUNCTION(BlueprintPure, Category = "Aim")
-	virtual bool IsAiming() const override { return bIsAiming; }
+	virtual bool IsAiming() const override;
 
 	// IHBAimProvider. 카메라 화면 중앙이 가리키는 지점 (본인 클라이언트에서만 실제 카메라 기준)
 	UFUNCTION(BlueprintPure, Category = "Aim")
@@ -74,13 +73,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Data")
 	TObjectPtr<UHBPlayerInputConfig> InputConfig;
 
-	// 조준 상태
-	UPROPERTY(ReplicatedUsing = OnRep_IsAiming, VisibleInstanceOnly, BlueprintReadOnly, Category = "Aim")
-	bool bIsAiming = false;
-
-	// bIsAiming이 Replicated된 후 호출되는 함수
-	UFUNCTION()
-	void OnRep_IsAiming();
+	// AHBCharacterBase. 상태 태그가 켜지거나 꺼질 때 (서버의 SetStateTag, 클라이언트의 복제 모두)
+	virtual void OnStateTagChanged(FGameplayTag Tag, bool bEnabled) override;
 
 private:
 	// PlayerStats의 이동 속도, 기본 시점 카메라 값을 컴포넌트에 넣는다.
@@ -89,6 +83,19 @@ private:
 	// 조준 상태 변경. 본인 클라이언트에서는 이동 컴포넌트에도 알려, 그 값이 이동 플래그로 서버에 간다.
 	// 서버에서는 UHBPlayerMovementComponent::UpdateFromCompressedFlags가 이 함수를 부른다.
 	void SetAiming(bool bNewIsAiming);
+
+	// 조준 상태에 맞게 몸 방향을 바꾸고 OnAimStateChanged를 방송한다.
+	void ApplyAimState(bool bAiming);
+
+	// 지금 조준을 시작하거나 유지해도 되는지. 조준 가능 조건은 이 함수 한 곳에서만 판단한다.
+	bool CanAim() const;
+
+	// 재장전 중에도 조준을 유지할 수 있는지. 기준은 "재장전하면 조준 해제"라 지금은 항상 false.
+	// 나중에 업그레이드·모드로 조준 유지를 넣을 때 이 함수만 바꾼다.
+	bool CanAimWhileReloading() const;
+
+	// 재장전 중인지. TODO(F-3): Combat IHBWeaponHandler::IsReloading()이 들어오면 연결한다. 그전에는 항상 false.
+	bool IsReloading() const;
 
 	// Spring Arm, Offset, FOV값을 조준 상태에 맞는 값으로 보간한다.
 	void UpdateCamera(float DeltaSeconds);
@@ -99,4 +106,5 @@ private:
 	void Input_JumpCompleted();
 	void Input_AimStarted();
 	void Input_AimCompleted();
+	void Input_ReloadStarted();
 };
