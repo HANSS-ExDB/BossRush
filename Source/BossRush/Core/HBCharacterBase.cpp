@@ -1,6 +1,11 @@
 #include "Core/HBCharacterBase.h"
+#include "Core/HBGameMode.h"
 #include "Core/HBHealthComponent.h"
+#include "Core/HBPlayerState.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+
+#define LOCTEXT_NAMESPACE "HBCharacterBase"
 
 AHBCharacterBase::AHBCharacterBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -8,12 +13,102 @@ AHBCharacterBase::AHBCharacterBase(const FObjectInitializer& ObjectInitializer)
 	HealthComponent = CreateDefaultSubobject<UHBHealthComponent>(TEXT("HealthComponent"));
 }
 
-void AHBCharacterBase::ApplyDamage(const FHBDamageInfo& DamageInfo)
+void AHBCharacterBase::BeginPlay()
 {
+	Super::BeginPlay();
+
+	// OnHealthDepleted는 서버에서만 방송된다. 누가 0이 됐는지는 인자에 없으므로 주인인 이 액터가 묶는다.
 	if (HasAuthority() && HealthComponent)
 	{
-		HealthComponent->ApplyDamage(DamageInfo);
+		HealthComponent->OnHealthDepleted.AddDynamic(this, &AHBCharacterBase::HandleHealthDepleted);
 	}
+}
+
+void AHBCharacterBase::ApplyDamage(const FHBDamageInfo& DamageInfo)
+{
+	if (!HasAuthority() || !HealthComponent)
+	{
+		return;
+	}
+
+	if (const AHBPlayerState* HBPlayerState = GetHBPlayerState())
+	{
+		// 다운·사망한 플레이어는 피해를 받지 않는다 (다운 판정이 두 번 나지 않게).
+		if (HBPlayerState->GetLifeState() != EHBPlayerLifeState::Alive)
+		{
+			return;
+		}
+		// 소생 중에 맞으면 소생 취소
+		if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+		{
+			HBGameMode->NotifyPlayerDamaged(GetController());
+		}
+	}
+
+	HealthComponent->ApplyDamage(DamageInfo);
+}
+
+void AHBCharacterBase::HandleHealthDepleted(const FHBDamageInfo& LastDamage)
+{
+	if (!GetHBPlayerState())
+	{
+		return;
+	}
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->HandlePlayerHealthDepleted(GetController());
+	}
+}
+
+bool AHBCharacterBase::CanInteract(const APawn* Interactor) const
+{
+	// 나 = 소생 받을 사람, Interactor = 소생하는 사람
+	const AHBPlayerState* TargetState = GetHBPlayerState();
+	if (!TargetState || TargetState->GetLifeState() != EHBPlayerLifeState::Downed)
+	{
+		return false;
+	}
+	if (!Interactor || Interactor == this)
+	{
+		return false;
+	}
+
+	const AHBPlayerState* ReviverState = Interactor->GetPlayerState<AHBPlayerState>();
+	return ReviverState && ReviverState->GetLifeState() == EHBPlayerLifeState::Alive;
+}
+
+void AHBCharacterBase::Interact(APawn* Interactor)
+{
+	if (!HasAuthority() || !Interactor)
+	{
+		return;
+	}
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->StartRevive(Interactor->GetController(), GetController());
+	}
+}
+
+void AHBCharacterBase::StopInteract(APawn* Interactor)
+{
+	if (!HasAuthority() || !Interactor)
+	{
+		return;
+	}
+	if (AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>())
+	{
+		HBGameMode->StopRevive(Interactor->GetController(), TEXT("홀드 해제"));
+	}
+}
+
+FText AHBCharacterBase::GetInteractionText(const APawn* Interactor) const
+{
+	return LOCTEXT("Revive", "소생");
+}
+
+AHBPlayerState* AHBCharacterBase::GetHBPlayerState() const
+{
+	return GetPlayerState<AHBPlayerState>();
 }
 
 void AHBCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -62,3 +157,5 @@ void AHBCharacterBase::OnRep_StateTags(const FGameplayTagContainer& OldStateTags
 		}
 	}
 }
+
+#undef LOCTEXT_NAMESPACE

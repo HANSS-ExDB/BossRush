@@ -42,7 +42,9 @@ static TAutoConsoleVariable<bool> CVarLogCamera(
 	TEXT("본인 캐릭터의 스프링암 길이, 소켓 오프셋, FOV를 화면과 로그에 표시한다."));
 #endif
 
-AHBPlayerCharacter::AHBPlayerCharacter()
+AHBPlayerCharacter::AHBPlayerCharacter(const FObjectInitializer& ObjectInitializer)
+	// 기본 이동 컴포넌트 대신 조준 이동(속도 배율, 이동 플래그)을 아는 UHBPlayerMovementComponent를 만든다.
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UHBPlayerMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	// Tick 함수를 만들었으니 이제부터는 Tick을 사용한다.
 	PrimaryActorTick.bCanEverTick = true;
@@ -194,11 +196,6 @@ void AHBPlayerCharacter::OnRep_IsAiming()
 	OnAimStateChanged.Broadcast(bIsAiming);
 }
 
-void AHBPlayerCharacter::Server_SetAiming_Implementation(bool bNewIsAiming)
-{
-	SetAiming(bNewIsAiming);
-}
-
 void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 {
 	if (!PlayerStats)
@@ -328,11 +325,8 @@ void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 	// 조준 상태가 바뀌었으니, 조준 상태에 맞는 동작을 수행한다.
 	OnRep_IsAiming();
 
-	// 만약 bIsAiming = bNewIsAiming;이 클라이언트에서만 실행되면, Server에도 이 사실을 알려야한다.
-	if (!HasAuthority())
-	{
-		Server_SetAiming(bNewIsAiming);
-	}
+	// 서버에 따로 RPC를 보내지 않는다. 위에서 넣은 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
+	// 서버의 UpdateFromCompressedFlags가 이 함수를 불러 bIsAiming을 바꾼다. 그 값이 다른 클라이언트에 복제된다.
 }
 
 void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
