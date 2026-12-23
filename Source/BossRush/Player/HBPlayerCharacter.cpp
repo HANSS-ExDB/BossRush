@@ -19,14 +19,9 @@
 #include "HAL/IConsoleManager.h"
 #include "Player/HBPlayerMovementComponent.h"
 #include "Types/HBGameplayTags.h"
+#include "Types/HBCombatTypes.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
-
-namespace HBPlayer
-{
-	// DefaultEngine.ini의 Player가 사용할 WeaponTrace 채널.
-	constexpr ECollisionChannel WeaponTraceChannel = ECC_GameTraceChannel2;
-}
 
 // Player 파트가 AimPoint를 테스트 하기 위한 Debug 코드
 // PIE -> `(콘솔창) -> hb.Player.DrawAimPoint 1 (On) / 0 (Off)
@@ -331,7 +326,7 @@ FVector AHBPlayerCharacter::GetAimPoint() const
 	// 충돌 검사 타입(false: 단순): 단순 충돌은 볼록 도형. true는 메시의 삼각형으로 정밀하게 검사.
 	// 무시할 액터: 자기 자신은 충돌 무시
 	const FCollisionQueryParams Params(SCENE_QUERY_STAT(HBAimPoint), false, this);
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, HBPlayer::WeaponTraceChannel, Params);
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, HBCollision::WeaponTrace, Params);
 
 	return bHit ? Hit.ImpactPoint : TraceEnd;
 }
