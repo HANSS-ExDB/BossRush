@@ -14,6 +14,7 @@
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "TimerManager.h"
 #include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType, HBCollision
 #include "Types/HBGameplayTags.h"      // State.Player.Reloading
 
@@ -31,13 +32,13 @@ namespace HBWeaponComponentPrivate
 	// 밀착 사격일 때 총구에서 카메라 방향으로 확인하는 트레이스 길이(cm).
 	constexpr float PointBlankTraceDistance = 15.0f;
 
-
+	
 	//총구 트레이스를 조준점보다 이만큼(cm) 더 연장한다.
 	// 조준점이 표면 위의 점이라 정확히 그 지점에서 끝나면 부동소수 오차로 표면을 놓칠 수 있기 때문이다.
 	// 벽 두께보다 충분히 작아야 벽 너머를 맞히지 않는다.
 	constexpr float AimPointTraceExtension = 2.0f;
 
-
+	
 	// 피격 결과로 피격 부위를 판정한다. 우선순위: WeakPoint > Head > Limb > Body.
 	//대소문자를 구분하지 않는다.
 	EHBHitZone ResolveHitZone(const FHitResult& InHit)
@@ -119,6 +120,9 @@ void UHBWeaponComponent::SetEquippedWeapon(AHBWeaponActor* InWeaponActor)
 		return;
 	}
 
+	// 무기를 바꾸면 이전 무기의 연사를 멈춘다.
+	StopAutomaticFire();
+
 	// 서버에서 장착 무기를 바꾼다. 클라이언트는 복제로 받는다.
 	EquippedWeapon = InWeaponActor;
 }
@@ -137,13 +141,12 @@ void UHBWeaponComponent::RequestFireSingleShot()
 
 void UHBWeaponComponent::StartFire()
 {
-	// 연사는 다음 단계에서 구현한다. 지금은 누를 때마다 한 발만 요청한다.
-	RequestFireSingleShot();
+	ServerStartFire();
 }
 
 void UHBWeaponComponent::StopFire()
 {
-	// 연사를 구현하면 여기서 멈춘다.
+	ServerStopFire();
 }
 
 void UHBWeaponComponent::Reload()
@@ -157,9 +160,78 @@ bool UHBWeaponComponent::IsReloading() const
 	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Reloading);
 }
 
+void UHBWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopAutomaticFire();
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void UHBWeaponComponent::ServerFireSingleShot_Implementation()
 {
 	PerformServerSingleShot();
+}
+
+void UHBWeaponComponent::ServerStartFire_Implementation()
+{
+	StopAutomaticFire();
+
+	// 누른 순간 바로 한 발을 쏘고, 연사 무기면 이어서 예약한다.
+	PerformServerSingleShot();
+	ScheduleNextAutomaticShot();
+}
+
+void UHBWeaponComponent::ServerStopFire_Implementation()
+{
+	StopAutomaticFire();
+}
+
+void UHBWeaponComponent::ScheduleNextAutomaticShot()
+{
+	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
+	UWorld* World = GetWorld();
+	if (!IsValid(WeaponData) || World == nullptr || !WeaponData->bIsAutomatic)
+	{
+		return;
+	}
+
+	const float FireRate = WeaponData->FireRate;
+	if (!FMath::IsFinite(FireRate) || FireRate <= 0.0f)
+	{
+		return;
+	}
+
+	// 보통은 다음 발사가 허용되는 시간까지 기다린다. 이번 발사가 실패해 그 시간이 갱신되지 않았으면 한 간격 뒤에 다시 시도한다.
+	const double RemainingTime = NextAllowedFireTime - World->GetTimeSeconds();
+	const double Delay = RemainingTime > 0.0 ? RemainingTime : 60.0 / static_cast<double>(FireRate);
+
+	// SetTimer는 0 이하의 시간을 받으면 타이머를 해제하므로 최솟값을 둔다.
+	World->GetTimerManager().SetTimer(
+		AutomaticFireTimerHandle,
+		this,
+		&UHBWeaponComponent::HandleAutomaticFire,
+		FMath::Max(static_cast<float>(Delay), UE_KINDA_SMALL_NUMBER),
+		false);
+}
+
+void UHBWeaponComponent::HandleAutomaticFire()
+{
+	// 조종하는 플레이어가 없으면 버튼을 뗐다는 요청이 오지 않으므로 여기서 멈춘다.
+	if (!IsValid(GetOwnerController()))
+	{
+		return;
+	}
+
+	PerformServerSingleShot();
+	ScheduleNextAutomaticShot();
+}
+
+void UHBWeaponComponent::StopAutomaticFire()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AutomaticFireTimerHandle);
+	}
 }
 
 void UHBWeaponComponent::PerformServerSingleShot()
@@ -233,7 +305,9 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	}
 
 	// 여기까지 통과하면 실제로 한 발을 쏜 것으로 보고 발사 간격을 시작한다. 빗맞거나 막혀도 적용된다.
-	NextAllowedFireTime = CurrentTime + FireInterval;
+	// 연사 타이머는 프레임 단위로 실행되어 조금씩 늦는다. 한 프레임 이내로 늦었으면 원래 예정 시간을 기준으로 삼아 연사 속도가 느려지지 않게 한다.
+	const bool bFiredOnSchedule = CurrentTime - NextAllowedFireTime <= World->GetDeltaSeconds();
+	NextAllowedFireTime = (bFiredOnSchedule ? NextAllowedFireTime : CurrentTime) + FireInterval;
 
 	// ViewRotation.Vector()는 회전값을 단위 벡터로 변환한다. (방향만 나타내고 크기는 1)
 	const FVector ViewDirection = ViewRotation.Vector();
@@ -264,7 +338,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	{
 		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: Muzzle path is blocked. Shot blocked."));
 
-		// 디버그 라인 표시
+// 디버그 라인 표시
 #if ENABLE_DRAW_DEBUG
 		if (bDrawDebugTraces)
 		{
@@ -304,7 +378,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	else
 	{
 		// 총구와 조준점이 충분히 떨어져 있어 총구 → 조준점 방향을 구할 수 있다.
-		const FVector ShotDirection = MuzzleToAim / DistanceToAim;
+		const FVector ShotDirection = MuzzleToAim / DistanceToAim; 
 
 		// 총구 → 조준점 방향과 카메라 → 조준점 방향이 반대이면, 총구가 이미 조준한 표면을 지나 파고든 상황이다.
 		if (FVector::DotProduct(ShotDirection, ViewDirection) <= 0.0f)
@@ -340,7 +414,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		else
 		{
 			// 총구 → 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한 경우
-			const FVector ShotLineEnd = bShotHit ? FVector(ShotHit.ImpactPoint) : ShotTraceEnd;
+			const FVector ShotLineEnd = bShotHit ? FVector(ShotHit.ImpactPoint) : ShotTraceEnd; 
 			// 빨간선: 총구 사격 트레이스
 			DrawDebugLine(World, MuzzleLocation, ShotLineEnd, FColor::Red, false, DebugDrawDuration, 0, 1.0f);
 
@@ -439,7 +513,7 @@ void UHBWeaponComponent::BuildWeaponTraceParams(FCollisionQueryParams& OutParams
 	//- OutParams = : 생성한 설정을 OutParams에 대입한다.
 	OutParams = FCollisionQueryParams(SCENE_QUERY_STAT(HBWeaponTrace), false);
 	// - bReturnPhysicalMaterial = true : 트레이스 결과에서 피지컬 머티리얼 정보를 반환하도록 설정한다. 약점 판정에 필요하다.
-	OutParams.bReturnPhysicalMaterial = true;
+	OutParams.bReturnPhysicalMaterial = true; 
 
 	if (AActor* Owner = GetOwner())
 	{
