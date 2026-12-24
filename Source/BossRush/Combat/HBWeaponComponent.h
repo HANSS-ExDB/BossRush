@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Interfaces/HBWeaponHandler.h"
 #include "HBWeaponComponent.generated.h"
 
 class AController;
@@ -21,7 +22,7 @@ struct FCollisionQueryParams;
  * 이번 단계 범위: 단발 사격. 연사, 탄약, 재장전, 반동, 탄퍼짐, 펠릿은 포함하지 않는다.
  */
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
-class BOSSRUSH_API UHBWeaponComponent : public UActorComponent
+class BOSSRUSH_API UHBWeaponComponent : public UActorComponent, public IHBWeaponHandler
 {
 	GENERATED_BODY()
 
@@ -31,27 +32,39 @@ public:
 	// 액터나 컴포넌트의 변수를 네트워크로 복제할 때, 어떤 변수를 복제할지 등록하는 함수예요
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	
-	 // 장착 무기를 설정한다. 서버에서만 설정되며, 값은 클라이언트로 복제된다.
-	 // nullptr을 넣으면 장착 해제로 처리한다.
+
+	// 장착 무기를 설정한다. 서버에서만 설정되며, 값은 클라이언트로 복제된다.
+	// nullptr을 넣으면 장착 해제로 처리한다.
 	UFUNCTION(BlueprintCallable, Category = "Weapon")
 	void SetEquippedWeapon(AHBWeaponActor* InWeaponActor);
 
 	// 현재 장착한 무기 액터를 반환한다. 없으면 nullptr.
 	AHBWeaponActor* GetEquippedWeapon() const;
 
-	
-	 // 한 발 사격을 요청한다. 로컬 플레이어의 입력 처리 쪽에서 호출한다.
-	 // 클라이언트에서 호출하면 Server RPC로 서버에 전달되고,
-	 // 리슨 서버 호스트에서 호출하면 서버에서 바로 실행된다.
+
+	// 한 발 사격을 요청한다. 로컬 플레이어의 입력 처리 쪽에서 호출한다.
+	// 클라이언트에서 호출하면 Server RPC로 서버에 전달되고,
+	// 리슨 서버 호스트에서 호출하면 서버에서 바로 실행된다.
 	UFUNCTION(BlueprintCallable, Category = "Weapon")
 	void RequestFireSingleShot();
 
+	/** IHBWeaponHandler. 현재는 단발만 지원하므로 누를 때마다 한 발을 요청한다. */
+	virtual void StartFire() override;
+
+	/** IHBWeaponHandler. 연사를 구현할 때 사용한다. 현재는 아무 동작도 하지 않는다. */
+	virtual void StopFire() override;
+
+	/** IHBWeaponHandler. 재장전은 아직 구현하지 않았다. 현재는 아무 동작도 하지 않는다. */
+	virtual void Reload() override;
+
+	/** IHBWeaponHandler. 소유 캐릭터의 State.Player.Reloading 태그를 읽는다. 별도 bool로 저장하지 않는다. */
+	virtual bool IsReloading() const override;
+
 protected:
-	
-	 // 클라이언트의 한 발 사격 요청을 서버로 전달한다.
-	 // 클라이언트가 계산한 조준점, 피격 대상, 피격 부위는 보내지 않는다.
-	 // 서버가 자신이 가진 정보로 다시 판정하고, 발사 간격도 서버에서 검사한다.
+
+	// 클라이언트의 한 발 사격 요청을 서버로 전달한다.
+	// 클라이언트가 계산한 조준점, 피격 대상, 피격 부위는 보내지 않는다.
+	// 서버가 자신이 가진 정보로 다시 판정하고, 발사 간격도 서버에서 검사한다.
 	UFUNCTION(Server, Reliable)
 	void ServerFireSingleShot();
 
@@ -71,14 +84,14 @@ private:
 	// 서버에서 실제 한 발을 판정하고 피해를 전달한다.
 	void PerformServerSingleShot();
 
-	 // Owner를 조종하는 컨트롤러의 시점(위치, 방향)을 얻는다.
-	 // 서버에서 얻는 값은 서버가 알고 있는 카메라 정보이며,
-	 // 원격 클라이언트의 실제 숄더 카메라 위치(카메라 붐 충돌 등)와 다를 수 있다.
+	// Owner를 조종하는 컨트롤러의 시점(위치, 방향)을 얻는다.
+	// 서버에서 얻는 값은 서버가 알고 있는 카메라 정보이며,
+	// 원격 클라이언트의 실제 숄더 카메라 위치(카메라 붐 충돌 등)와 다를 수 있다.
 	bool TryGetAimViewPoint(FVector& OutViewLocation, FRotator& OutViewRotation) const;
 
 
-	 // Owner 위치에서 총구까지 막힌 곳이 없는지 확인한다.
-	 // 총구가 벽 안이나 벽 너머로 파고든 상태에서 총구 트레이스를 하지 않기 위해 사용한다.
+	// Owner 위치에서 총구까지 막힌 곳이 없는지 확인한다.
+	// 총구가 벽 안이나 벽 너머로 파고든 상태에서 총구 트레이스를 하지 않기 위해 사용한다.
 	bool IsMuzzlePathClear(const FVector& InMuzzleLocation, const FCollisionQueryParams& InParams) const;
 
 	// Owner와 장착 무기를 무시하고 피지컬 머티리얼을 반환하는 트레이스 설정을 만든다.

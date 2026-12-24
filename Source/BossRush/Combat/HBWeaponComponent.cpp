@@ -5,6 +5,7 @@
 #include "CollisionQueryParams.h"
 #include "Combat/HBWeaponActor.h"      // AHBWeaponActor
 #include "Combat/HBWeaponDataAsset.h"  // UHBWeaponDataAsset
+#include "Core/HBCharacterBase.h"      // 상태 태그(HasStateTag)
 #include "DrawDebugHelpers.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
@@ -13,20 +14,14 @@
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
-#include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType
+#include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType, HBCollision
+#include "Types/HBGameplayTags.h"      // State.Player.Reloading
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBWeapon, Log, All);
 
 // 무기 컴포넌트에서만 쓰는 설정값과 보조 함수를 모아 둔거다
 namespace HBWeaponComponentPrivate
 {
-	
-	// ECollisionChannel: 언리얼의 충돌 채널 타입
-    // ECC_GameTraceChannel2 : 프로젝트에서 추가한 사용자 지정 트레이스 채널 중 하나
-	// WeaponTraceChannel : 그 채널에 붙인 코드용 이름
-	// constexpr : 값이 고정된 상수라는 뜻
-	constexpr ECollisionChannel WeaponTraceChannel = ECC_GameTraceChannel2;
-
 	// 약점 판정에 쓰는 피지컬 머티리얼 에셋 이름
 	const FName WeakPointPhysicalMaterialName(TEXT("PM_WeakPoint"));
 
@@ -36,13 +31,13 @@ namespace HBWeaponComponentPrivate
 	// 밀착 사격일 때 총구에서 카메라 방향으로 확인하는 트레이스 길이(cm).
 	constexpr float PointBlankTraceDistance = 15.0f;
 
-	
+
 	//총구 트레이스를 조준점보다 이만큼(cm) 더 연장한다.
 	// 조준점이 표면 위의 점이라 정확히 그 지점에서 끝나면 부동소수 오차로 표면을 놓칠 수 있기 때문이다.
 	// 벽 두께보다 충분히 작아야 벽 너머를 맞히지 않는다.
 	constexpr float AimPointTraceExtension = 2.0f;
 
-	
+
 	// 피격 결과로 피격 부위를 판정한다. 우선순위: WeakPoint > Head > Limb > Body.
 	//대소문자를 구분하지 않는다.
 	EHBHitZone ResolveHitZone(const FHitResult& InHit)
@@ -140,6 +135,28 @@ void UHBWeaponComponent::RequestFireSingleShot()
 	ServerFireSingleShot();
 }
 
+void UHBWeaponComponent::StartFire()
+{
+	// 연사는 다음 단계에서 구현한다. 지금은 누를 때마다 한 발만 요청한다.
+	RequestFireSingleShot();
+}
+
+void UHBWeaponComponent::StopFire()
+{
+	// 연사를 구현하면 여기서 멈춘다.
+}
+
+void UHBWeaponComponent::Reload()
+{
+	// TODO: 서버에서 State.Player.Reloading 태그를 켜고, 재장전이 끝나거나 취소되면 끈다.
+}
+
+bool UHBWeaponComponent::IsReloading() const
+{
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
 void UHBWeaponComponent::ServerFireSingleShot_Implementation()
 {
 	PerformServerSingleShot();
@@ -230,7 +247,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 
 	FHitResult AimHit;
 	// 카메라에서 화면 중앙 방향으로 1차 트레이스를 쏴서 조준점을 찾는다.
-	const bool bAimHit = World->LineTraceSingleByChannel(AimHit, ViewLocation, AimTraceEnd, WeaponTraceChannel, TraceParams);
+	const bool bAimHit = World->LineTraceSingleByChannel(AimHit, ViewLocation, AimTraceEnd, HBCollision::WeaponTrace, TraceParams);
 	// 조준점은 맞은 지점이 있으면 그 지점, 없으면 화면 중앙 방향 끝점이다.
 	const FVector AimPoint = bAimHit ? FVector(AimHit.ImpactPoint) : AimTraceEnd;
 
@@ -247,7 +264,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	{
 		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: Muzzle path is blocked. Shot blocked."));
 
-// 디버그 라인 표시
+		// 디버그 라인 표시
 #if ENABLE_DRAW_DEBUG
 		if (bDrawDebugTraces)
 		{
@@ -282,12 +299,12 @@ void UHBWeaponComponent::PerformServerSingleShot()
 
 		// 총구가 대상 콜리전 안쪽에서 시작하면 라인 트레이스가 그 대상을 맞히지 못한다.
 		// 이 경우 빗맞음으로 처리되며, 피해를 주지 않는 쪽으로 안전하게 실패한다.
-		bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, WeaponTraceChannel, TraceParams);
+		bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
 	}
 	else
 	{
 		// 총구와 조준점이 충분히 떨어져 있어 총구 → 조준점 방향을 구할 수 있다.
-		const FVector ShotDirection = MuzzleToAim / DistanceToAim; 
+		const FVector ShotDirection = MuzzleToAim / DistanceToAim;
 
 		// 총구 → 조준점 방향과 카메라 → 조준점 방향이 반대이면, 총구가 이미 조준한 표면을 지나 파고든 상황이다.
 		if (FVector::DotProduct(ShotDirection, ViewDirection) <= 0.0f)
@@ -305,7 +322,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 			ShotTraceEnd = MuzzleLocation + ShotDirection * ShotTraceLength;
 
 			// 총구에서 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한다.
-			bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, WeaponTraceChannel, TraceParams);
+			bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
 		}
 	}
 
@@ -323,7 +340,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		else
 		{
 			// 총구 → 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한 경우
-			const FVector ShotLineEnd = bShotHit ? FVector(ShotHit.ImpactPoint) : ShotTraceEnd; 
+			const FVector ShotLineEnd = bShotHit ? FVector(ShotHit.ImpactPoint) : ShotTraceEnd;
 			// 빨간선: 총구 사격 트레이스
 			DrawDebugLine(World, MuzzleLocation, ShotLineEnd, FColor::Red, false, DebugDrawDuration, 0, 1.0f);
 
@@ -408,7 +425,7 @@ bool UHBWeaponComponent::IsMuzzlePathClear(const FVector& InMuzzleLocation, cons
 		PathHit,
 		Owner->GetActorLocation(),
 		InMuzzleLocation,
-		HBWeaponComponentPrivate::WeaponTraceChannel,
+		HBCollision::WeaponTrace,
 		InParams);
 
 	return !bBlocked; // 막히지 않았으면 총구 경로가 안전하다.
@@ -422,7 +439,7 @@ void UHBWeaponComponent::BuildWeaponTraceParams(FCollisionQueryParams& OutParams
 	//- OutParams = : 생성한 설정을 OutParams에 대입한다.
 	OutParams = FCollisionQueryParams(SCENE_QUERY_STAT(HBWeaponTrace), false);
 	// - bReturnPhysicalMaterial = true : 트레이스 결과에서 피지컬 머티리얼 정보를 반환하도록 설정한다. 약점 판정에 필요하다.
-	OutParams.bReturnPhysicalMaterial = true; 
+	OutParams.bReturnPhysicalMaterial = true;
 
 	if (AActor* Owner = GetOwner())
 	{
