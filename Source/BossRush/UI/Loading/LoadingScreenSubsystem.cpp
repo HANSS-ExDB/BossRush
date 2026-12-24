@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "UI/Loading/LoadingScreenSubsystem.h"
@@ -71,7 +71,7 @@ public:
 
 ULoadingScreenSubsystem::ULoadingScreenSubsystem()
 {
-    LoadingWidgetClass = TSoftClassPtr<ULoadingScreenWidget>(FSoftObjectPath(TEXT("/Game/UI/WBP_LoadingScreen.WBP_LoadingScreen_C")));
+    LoadingWidgetClass = TSoftClassPtr<ULoadingScreenWidget>(FSoftObjectPath(TEXT("/Game/UI/WBP/WBP_LoadingScreen.WBP_LoadingScreen_C")));
 }
 
 bool ULoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const

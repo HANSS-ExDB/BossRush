@@ -7,13 +7,12 @@
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogLoadingScreenWidget, Log, All);
+
 ULoadingScreenWidget::ULoadingScreenWidget(const FObjectInitializer& ObjectInitializer)
     : Super(ObjectInitializer)
 {
     // 기본 문구. WBP_LoadingScreen의 Class Defaults에서 바꿀 수 있다
-    MapInfos.Add(TEXT("L_Hub")).Title = NSLOCTEXT("LoadingScreen", "HubTitle", "허브");
-    MapInfos.Add(TEXT("L_Arena_01")).Title = NSLOCTEXT("LoadingScreen", "Arena01Title", "아레나 01");
-    MapInfos.Add(TEXT("L_Arena_02")).Title = NSLOCTEXT("LoadingScreen", "Arena02Title", "아레나 02");
     DefaultMapInfo.Title = NSLOCTEXT("LoadingScreen", "DefaultTitle", "불러오는 중");
 
     Tips.Add(NSLOCTEXT("LoadingScreen", "TipWeakPoint", "보스의 약점은 노출된 동안에만 큰 피해를 줍니다."));
@@ -23,7 +22,17 @@ ULoadingScreenWidget::ULoadingScreenWidget(const FObjectInitializer& ObjectIniti
 
 void ULoadingScreenWidget::SetupForMap(FName InMapName)
 {
-    const FLoadingScreenMapInfo* FoundInfo = MapInfos.Find(InMapName);
+    const FLoadingScreenMapInfo* FoundInfo = nullptr;
+    if (MapInfoTable)
+    {
+        // 테스트 맵처럼 행이 없는 것은 정상이므로 경고하지 않는다
+        FoundInfo = MapInfoTable->FindRow<FLoadingScreenMapInfo>(InMapName, TEXT("LoadingScreen"), false);
+    }
+    else
+    {
+        UE_LOG(LogLoadingScreenWidget, Warning, TEXT("%s: MapInfoTable이 지정되지 않아 기본 내용을 표시합니다."), *GetClass()->GetName());
+    }
+
     const FLoadingScreenMapInfo& Info = FoundInfo ? *FoundInfo : DefaultMapInfo;
 
     if (MapNameText)

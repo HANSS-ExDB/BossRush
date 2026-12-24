@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Engine/DataTable.h"
 #include "LoadingScreenWidget.generated.h"
 
 class UImage;
@@ -11,20 +12,20 @@ class UProgressBar;
 class UTextBlock;
 class UTexture2D;
 
-// 맵 하나의 로딩 화면 표시 내용
+// 맵 하나의 로딩 화면 표시 내용. DT_LoadingMapInfo의 행이며, Row Name은 맵 이름(L_Arena_01)이다
 USTRUCT(BlueprintType)
-struct FLoadingScreenMapInfo
+struct FLoadingScreenMapInfo : public FTableRowBase
 {
     GENERATED_BODY()
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Loading")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loading")
     FText Title;
 
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Loading")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loading")
     FText Description;
 
     // 비워 두면 WBP에 넣어 둔 기본 배경을 그대로 쓴다
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Loading")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loading")
     TObjectPtr<UTexture2D> Background;
 };
 
@@ -70,11 +71,11 @@ protected:
     TObjectPtr<UImage> BackgroundImage;
 
     // ---- 디자이너 조절값 ----
-    // 맵 이름(L_Arena_01)별 표시 내용
-    UPROPERTY(EditDefaultsOnly, Category = "Loading")
-    TMap<FName, FLoadingScreenMapInfo> MapInfos;
+    // 맵별 표시 내용 (DT_LoadingMapInfo 지정)
+    UPROPERTY(EditDefaultsOnly, Category = "Loading", meta = (RequiredAssetDataTags = "RowStructure=/Script/BossRush.LoadingScreenMapInfo"))
+    TObjectPtr<UDataTable> MapInfoTable;
 
-    // MapInfos에 없는 맵(테스트 맵 등)에 쓰는 내용
+    // MapInfoTable에 없는 맵(테스트 맵 등)에 쓰는 내용
     UPROPERTY(EditDefaultsOnly, Category = "Loading")
     FLoadingScreenMapInfo DefaultMapInfo;
 
