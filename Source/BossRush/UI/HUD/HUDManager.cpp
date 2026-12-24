@@ -10,6 +10,8 @@
 #include "Core/HBHealthComponent.h"
 #include "Core/HBGameState.h"
 #include "UI/Widgets/BossHealthBarWidget.h"
+#include "UI/Loading/LoadingScreenSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 
 
@@ -477,5 +479,16 @@ void AHUDManager::HUDTestBossBindNearest()
     }
 
     BindBossHealth(Nearest->GetHealthComponent(), FText::FromString(Nearest->GetName()));
+}
+#pragma endregion
+
+#pragma region Test Commands for LoadingScreen
+void AHUDManager::HUDTestLoading(float InSeconds, FName InMapName)
+{
+    const UGameInstance* GameInstance = GetGameInstance();
+    if (ULoadingScreenSubsystem* LoadingScreen = GameInstance ? GameInstance->GetSubsystem<ULoadingScreenSubsystem>() : nullptr)
+    {
+        LoadingScreen->PreviewLoadingScreen(InMapName, InSeconds);
+    }
 }
 #pragma endregion

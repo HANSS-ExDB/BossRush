@@ -127,6 +127,13 @@ public:
     void HUDTestBossBindNearest();
 #pragma endregion
 
+#pragma region Test Commands for LoadingScreen
+    // ---- 로딩 화면 테스트 ----
+    // 맵 이동 없이 로딩 화면만 띄움. 예: HUDTestLoading 5 L_Arena_01
+    UFUNCTION(Exec)
+    void HUDTestLoading(float InSeconds = 3.0f, FName InMapName = NAME_None);
+#pragma endregion
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
