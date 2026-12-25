@@ -12,10 +12,13 @@ class AController;
 class AHBWeaponActor;
 struct FCollisionQueryParams;
 
+/** 한 발을 쐈을 때 모든 머신에서 불린다. 사격 애니메이션, 사운드 같은 연출에 쓴다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHBOnWeaponFired);
+
 /**
  * 장착한 무기의 사격을 처리하는 컴포넌트.
  * - 무기 수치는 장착한 AHBWeaponActor의 UHBWeaponDataAsset에서 읽는다.
- * - 클라이언트는 "한 발 쏘겠다"는 요청만 보내고, 트레이스와 피격 판정은 서버에서만 실행한다.
+ * - 클라이언트는 발사 버튼을 누르고 뗀 것만 알리고, 연사 간격과 트레이스, 피격 판정은 서버에서만 처리한다.
  * - 피해 대상은 항상 총구 기준 트레이스로 확정한다. 카메라 트레이스는 조준점을 찾는 데만 쓴다.
  * - 부위 배율은 적용하지 않는다. 피격 부위만 판정해 전달하고, 배율은 대상 HealthComponent가 처리한다.
  * - 서버는 DataAsset의 FireRate(RPM)로 최소 발사 간격을 검사한다.
@@ -61,9 +64,21 @@ public:
 	/** IHBWeaponHandler. 소유 캐릭터의 State.Player.Reloading 태그를 읽는다. 별도 bool로 저장하지 않는다. */
 	virtual bool IsReloading() const override;
 
+	/**
+	 * 한 발을 쐈을 때 호스트와 모든 클라이언트에서 불린다. 연출용이며 피해 판정에는 쓰지 않는다.
+	 * 빗나가거나 총구가 벽에 막혀 총알이 나가지 않은 경우에도 불린다.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Weapon")
+	FHBOnWeaponFired OnWeaponFired;
+
 protected:
 	/** 컴포넌트가 사라질 때 연사 타이머를 정리한다. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	// 서버가 확정한 발사를 호스트와 모든 클라이언트에 알린다.
+	// 연사 중 자주 호출되고 한 번 유실되어도 연출만 빠지므로 Unreliable로 보낸다.
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastWeaponFired();
 
 	
 	 // 클라이언트의 한 발 사격 요청을 서버로 전달한다.

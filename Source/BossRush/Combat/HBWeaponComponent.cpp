@@ -226,6 +226,11 @@ void UHBWeaponComponent::HandleAutomaticFire()
 	ScheduleNextAutomaticShot();
 }
 
+void UHBWeaponComponent::MulticastWeaponFired_Implementation()
+{
+	OnWeaponFired.Broadcast();
+}
+
 void UHBWeaponComponent::StopAutomaticFire()
 {
 	if (UWorld* World = GetWorld())
@@ -308,6 +313,9 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	// 연사 타이머는 프레임 단위로 실행되어 조금씩 늦는다. 한 프레임 이내로 늦었으면 원래 예정 시간을 기준으로 삼아 연사 속도가 느려지지 않게 한다.
 	const bool bFiredOnSchedule = CurrentTime - NextAllowedFireTime <= World->GetDeltaSeconds();
 	NextAllowedFireTime = (bFiredOnSchedule ? NextAllowedFireTime : CurrentTime) + FireInterval;
+
+	// 발사가 확정됐으므로 모든 머신에 알린다. 사격 애니메이션은 이 알림을 받아 재생한다.
+	MulticastWeaponFired();
 
 	// ViewRotation.Vector()는 회전값을 단위 벡터로 변환한다. (방향만 나타내고 크기는 1)
 	const FVector ViewDirection = ViewRotation.Vector();
