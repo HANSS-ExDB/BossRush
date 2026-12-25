@@ -39,6 +39,10 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	bool bIsAiming = false;
 
+	// 사격 자세인지. 캐릭터 IsInFireStance() (상태 태그 State.Player.FireStance). 조준하지 않고 쏠 때 옆·뒤로 뛰는 동작을 고르는 데 쓴다.
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
+	bool bIsInFireStance = false;
+
 	// 공중에 있는지 (점프, 낙하).
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	bool bIsFalling = false;

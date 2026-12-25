@@ -20,6 +20,7 @@
 #include "Player/HBPlayerMovementComponent.h"
 #include "Types/HBGameplayTags.h"
 #include "Types/HBCombatTypes.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
@@ -144,6 +145,14 @@ void AHBPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		Input->BindAction(InputConfig->AimAction, ETriggerEvent::Canceled, this, &ThisClass::Input_AimCompleted);
 	}
 
+	// 사격 (누르고 있는 동안)
+	if (InputConfig->FireAction)
+	{
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Started, this, &ThisClass::Input_FireStarted);
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Completed, this, &ThisClass::Input_FireCompleted);
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Canceled, this, &ThisClass::Input_FireCompleted);
+	}
+
 	// 재장전
 	if (InputConfig->ReloadAction)
 	{
@@ -158,8 +167,9 @@ void AHBPlayerCharacter::PawnClientRestart()
 	// 카메라 보간은 본인 화면에서만 적용 -> Tick을 본인 화면에서만 활성화
 	SetActorTickEnabled(true);
 
-	// 조준 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
+	// 조준·사격 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
 	SetAiming(false);
+	EndFireStance();
 
 	if (!InputConfig || !InputConfig->DefaultMappingContext)
 	{
@@ -194,6 +204,20 @@ bool AHBPlayerCharacter::IsAiming() const
 	return HasStateTag(HBGameplayTags::State_Player_Aiming);
 }
 
+bool AHBPlayerCharacter::IsInFireStance() const
+{
+	// IsAiming과 같은 이유로 본인 화면은 본인 입력이 기준이다.
+	if (IsLocallyControlled())
+	{
+		if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			return Movement->WantsFireStance();
+		}
+	}
+
+	return HasStateTag(HBGameplayTags::State_Player_FireStance);
+}
+
 void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 {
 	Super::OnStateTagChanged(Tag, bEnabled);
@@ -209,17 +233,35 @@ void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 
 		ApplyAimState(bEnabled);
 	}
+	else if (Tag == HBGameplayTags::State_Player_FireStance)
+	{
+		// 조준과 같은 이유로 본인 클라이언트는 서버에서 온 값을 무시한다 (SetFireStance에서 이미 바꿨다).
+		if (IsLocallyControlled() && !HasAuthority())
+		{
+			return;
+		}
+
+		UpdateFacingMode();
+	}
 }
 
 void AHBPlayerCharacter::ApplyAimState(bool bAiming)
 {
-	// 조준 중에는 이동 방향 대신 카메라(컨트롤러) 방향을 바라본다.
-	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->bOrientRotationToMovement = !bAiming;		// 조준 O: 카메라 방향, 조준 X: 이동 방향
-	Movement->bUseControllerDesiredRotation = bAiming;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
+	UpdateFacingMode();
 
 	// 조준 상태를 같은 머신 내에서 연결된 다른 함수 모든 곳으로 전달.
 	OnAimStateChanged.Broadcast(bAiming);
+}
+
+void AHBPlayerCharacter::UpdateFacingMode()
+{
+	// 조준 중이거나 사격 자세면 이동 방향 대신 카메라(컨트롤러) 방향을 바라본다.
+	// 두 상태를 함께 봐야 한다. 예) 조준을 풀어도 사격 중이면 계속 카메라 방향을 본다.
+	const bool bFaceCamera = IsAiming() || IsInFireStance();
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = !bFaceCamera;		// O: 카메라 방향, X: 이동 방향
+	Movement->bUseControllerDesiredRotation = bFaceCamera;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
 }
 
 bool AHBPlayerCharacter::CanAim() const
@@ -379,6 +421,34 @@ void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 	SetStateTag(HBGameplayTags::State_Player_Aiming, bNewIsAiming);
 }
 
+void AHBPlayerCharacter::SetFireStance(bool bNewInFireStance)
+{
+	// 흐름은 SetAiming과 같다. 자세한 이유는 SetAiming의 주석을 본다.
+	if (IsLocallyControlled())
+	{
+		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			Movement->SetWantsFireStance(bNewInFireStance);
+		}
+
+		// 원격 클라이언트의 본인 화면: 태그는 서버가 정한다. 몸 방향만 바로 바꾼다.
+		if (!HasAuthority())
+		{
+			UpdateFacingMode();
+			return;
+		}
+	}
+
+	// 서버: 태그를 바꾸면 OnStateTagChanged → UpdateFacingMode가 불리고, 다른 클라이언트에 복제된다.
+	SetStateTag(HBGameplayTags::State_Player_FireStance, bNewInFireStance);
+}
+
+void AHBPlayerCharacter::EndFireStance()
+{
+	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
+	SetFireStance(false);
+}
+
 void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
@@ -425,6 +495,29 @@ void AHBPlayerCharacter::Input_AimStarted()
 void AHBPlayerCharacter::Input_AimCompleted()
 {
 	SetAiming(false);
+}
+
+void AHBPlayerCharacter::Input_FireStarted()
+{
+	// 유지 시간 안에 다시 쏘면 사격 자세를 이어 간다.
+	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
+	SetFireStance(true);
+
+	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 StartFire()를 부른다.
+}
+
+void AHBPlayerCharacter::Input_FireCompleted()
+{
+	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 StopFire()를 부른다.
+
+	// 한 발씩 끊어 쏠 때 몸이 계속 돌아가지 않게, 키를 떼도 잠시 사격 자세를 유지한다.
+	const float HoldTime = PlayerStats ? PlayerStats->FireStanceHoldTime : 0.0f;
+	if (HoldTime <= 0.0f)
+	{
+		EndFireStance();
+		return;
+	}
+	GetWorldTimerManager().SetTimer(FireStanceTimerHandle, this, &ThisClass::EndFireStance, HoldTime, false);
 }
 
 void AHBPlayerCharacter::Input_ReloadStarted()

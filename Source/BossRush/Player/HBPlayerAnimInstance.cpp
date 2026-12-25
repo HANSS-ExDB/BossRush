@@ -48,6 +48,7 @@ void UHBPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		: 0.0f;
 
 	bIsAiming = Character->IsAiming();
+	bIsInFireStance = Character->IsInFireStance();
 	bIsFalling = Movement->IsFalling();
 
 	// 시선 방향(GetBaseAimRotation)과 몸 방향의 차이.

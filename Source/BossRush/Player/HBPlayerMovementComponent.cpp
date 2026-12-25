@@ -21,6 +21,7 @@ void UHBPlayerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 	Super::UpdateFromCompressedFlags(Flags);
 
 	bWantsToAim = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
+	bWantsFireStance = (Flags & FSavedMove_Character::FLAG_Custom_2) != 0;
 
 	// 이 함수는 클라이언트가 이동을 재생할 때도 불린다. 캐릭터 상태는 서버에서만 바꾼다.
 	if (CharacterOwner && CharacterOwner->HasAuthority())
@@ -28,6 +29,7 @@ void UHBPlayerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 		if (AHBPlayerCharacter* PlayerCharacter = Cast<AHBPlayerCharacter>(CharacterOwner))
 		{
 			PlayerCharacter->SetAiming(bWantsToAim);
+			PlayerCharacter->SetFireStance(bWantsFireStance);
 		}
 	}
 }
@@ -44,11 +46,13 @@ FNetworkPredictionData_Client* UHBPlayerMovementComponent::GetPredictionData_Cli
 
 bool UHBPlayerMovementComponent::ClientUpdatePositionAfterServerUpdate()
 {
-	// 위치 보정 뒤, 지난 이동을 재생하면 bWantsToAim이 과거 값으로 바뀐다.
+	// 위치 보정 뒤, 지난 이동을 재생하면 bWantsToAim, bWantsFireStance가 과거 값으로 바뀐다.
 	// 엔진은 점프, 웅크리기 같은 기본 값만 되돌리므로, 이 값은 직접 되돌린다.
 	const bool bRealWantsToAim = bWantsToAim;
+	const bool bRealWantsFireStance = bWantsFireStance;
 	const bool bResult = Super::ClientUpdatePositionAfterServerUpdate();
 	bWantsToAim = bRealWantsToAim;
+	bWantsFireStance = bRealWantsFireStance;
 	return bResult;
 }
 #pragma endregion
@@ -59,6 +63,7 @@ void FHBSavedMove_Player::Clear()
 {
 	Super::Clear();
 	bSavedWantsToAim = false;
+	bSavedWantsFireStance = false;
 }
 
 void FHBSavedMove_Player::SetMoveFor(ACharacter* Character, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -68,13 +73,16 @@ void FHBSavedMove_Player::SetMoveFor(ACharacter* Character, float InDeltaTime, F
 	if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(Character->GetCharacterMovement()))
 	{
 		bSavedWantsToAim = Movement->WantsToAim();
+		bSavedWantsFireStance = Movement->WantsFireStance();
 	}
 }
 
 bool FHBSavedMove_Player::CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const
 {
-	// 조준 여부가 다른 이동은 속도가 다르므로 합치지 않는다.
-	if (bSavedWantsToAim != static_cast<const FHBSavedMove_Player*>(NewMove.Get())->bSavedWantsToAim)
+	// 조준 여부가 다르면 속도가, 사격 자세 여부가 다르면 몸 회전이 다르므로 합치지 않는다.
+	const FHBSavedMove_Player* NewPlayerMove = static_cast<const FHBSavedMove_Player*>(NewMove.Get());
+	if (bSavedWantsToAim != NewPlayerMove->bSavedWantsToAim
+		|| bSavedWantsFireStance != NewPlayerMove->bSavedWantsFireStance)
 	{
 		return false;
 	}
@@ -87,6 +95,10 @@ uint8 FHBSavedMove_Player::GetCompressedFlags() const
 	if (bSavedWantsToAim)
 	{
 		Flags |= FLAG_Custom_0;
+	}
+	if (bSavedWantsFireStance)
+	{
+		Flags |= FLAG_Custom_2;
 	}
 	return Flags;
 }
