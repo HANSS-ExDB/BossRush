@@ -10,6 +10,7 @@ namespace HBGameplayTags
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Player_Reviving);
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Player_Sprinting);
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Player_Aiming);
+	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Player_Reloading);	// 재장전 중. Combat 파트에서 관리
 
 	// 보스
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Boss_Phase2);
