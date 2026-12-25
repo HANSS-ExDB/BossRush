@@ -186,6 +186,29 @@ void UHBWeaponComponent::ServerStopFire_Implementation()
 	StopAutomaticFire();
 }
 
+void UHBWeaponComponent::SendRecoil(const UHBWeaponDataAsset& WeaponData)
+{
+	const float Pitch = WeaponData.VerticalRecoil;
+	const float HorizontalRange = FMath::Abs(WeaponData.HorizontalRecoilRange);
+	const float Yaw = FMath::FRandRange(-HorizontalRange, HorizontalRange);
+
+	ClientApplyRecoil(Pitch, Yaw, WeaponData.RecoilRecoverySpeed);
+}
+
+void UHBWeaponComponent::ClientApplyRecoil_Implementation(float Pitch, float Yaw, float RecoverySpeed)
+{
+	// 반동은 직접 조종하는 플레이어의 화면에서만 처리한다.
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled())
+	{
+		return;
+	}
+
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Recoil: Pitch %.2f, Yaw %.2f, RecoverySpeed %.1f"), Pitch, Yaw, RecoverySpeed);
+
+	// TODO: IHBAimProvider에 AddRecoil이 추가되면 여기서 호출한다.
+}
+
 void UHBWeaponComponent::ScheduleNextAutomaticShot()
 {
 	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
@@ -426,6 +449,12 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		}
 	}
 #endif
+
+	// 빗나가도 총알은 나갔으므로 반동을 준다. 총구가 막혀 발사되지 않았으면 주지 않는다.
+	if (!bShotBlocked)
+	{
+		SendRecoil(*WeaponData);
+	}
 
 	if (bShotBlocked || !bShotHit)
 	{
