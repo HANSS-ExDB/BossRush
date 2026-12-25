@@ -10,6 +10,7 @@
 #include "Core/HBHealthComponent.h"
 #include "Core/HBGameState.h"
 #include "UI/Widgets/BossHealthBarWidget.h"
+#include "UI/Telegraph/AttackTelegraphActor.h"
 #include "UI/Loading/LoadingScreenSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
@@ -34,6 +35,7 @@ void AHUDManager::BeginPlay()
 void AHUDManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     StopObservingRushPhase();
+    ClearAttackTelegraphs();
     UnbindBossHealth();
     StopObservingPawn();
 
@@ -327,9 +329,10 @@ void AHUDManager::StopObservingRushPhase()
 
 void AHUDManager::HandleRushPhaseChanged(EHBRushPhase InNewPhase)
 {
-    // 보스 단계를 벗어나면 이전 보스 바는 내린다. 새 보스 바인딩은 BindBossHealth로 들어온다
+    // 보스 단계를 벗어나면 이전 보스 바와 남은 공격 예고를 내린다. 새 보스 바인딩은 BindBossHealth로 들어온다
     if (InNewPhase != EHBRushPhase::Boss)
     {
+        ClearAttackTelegraphs();
         UnbindBossHealth();
     }
 }
@@ -389,6 +392,7 @@ void AHUDManager::HandleBossHealthChanged(float InCurrentHP, float InMaxHP)
 
 void AHUDManager::HandleBossDestroyed(AActor* InDestroyedActor)
 {
+    ClearAttackTelegraphs();
     UnbindBossHealth();
 }
 
@@ -406,6 +410,50 @@ void AHUDManager::SetBossWeakPointExposed(bool bInExposed)
     {
         Panel->SetWeakPointExposed(bInExposed);
     }
+}
+
+void AHUDManager::ShowAttackTelegraph(const FAttackTelegraphSpec& InSpec, const FVector& InOrigin, float InYaw, double InHitServerTime)
+{
+    const APlayerController* OwningPC = GetOwningPlayerController();
+    UWorld* World = GetWorld();
+    if (!World || !OwningPC || !OwningPC->IsLocalController())
+    {
+        return;
+    }
+
+    if (!AttackTelegraphClass)
+    {
+        UE_LOG(LogHUDManager, Warning, TEXT("%s: AttackTelegraphClass가 지정되지 않았습니다."), *GetName());
+        return;
+    }
+
+    ActiveTelegraphs.RemoveAll([](const TWeakObjectPtr<AAttackTelegraphActor>& InTelegraph)
+    {
+        return !InTelegraph.IsValid();
+    });
+
+    FActorSpawnParameters SpawnParams;
+    SpawnParams.Owner = this;
+    SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+    if (AAttackTelegraphActor* Telegraph = World->SpawnActor<AAttackTelegraphActor>(AttackTelegraphClass, InOrigin, FRotator::ZeroRotator, SpawnParams))
+    {
+        ActiveTelegraphs.Add(Telegraph);
+        Telegraph->StartTelegraph(InSpec, InOrigin, InYaw, InHitServerTime);
+    }
+}
+
+void AHUDManager::ClearAttackTelegraphs()
+{
+    for (const TWeakObjectPtr<AAttackTelegraphActor>& Telegraph : ActiveTelegraphs)
+    {
+        if (Telegraph.IsValid())
+        {
+            Telegraph->Destroy();
+        }
+    }
+
+    ActiveTelegraphs.Reset();
 }
 
 #pragma region Test Commands for BossHealthBarWidget
@@ -479,6 +527,41 @@ void AHUDManager::HUDTestBossBindNearest()
     }
 
     BindBossHealth(Nearest->GetHealthComponent(), FText::FromString(Nearest->GetName()));
+}
+#pragma endregion
+
+#pragma region Test Commands for AttackTelegraph
+void AHUDManager::ShowTestTelegraph(FAttackTelegraphSpec InSpec, float InForward, float InRight)
+{
+    const APlayerController* OwningPC = GetOwningPlayerController();
+    const APawn* OwnPawn = OwningPC ? OwningPC->GetPawn() : nullptr;
+    if (!OwnPawn)
+    {
+        return;
+    }
+
+    InSpec.LocalOffset = FVector2D(InForward, InRight);
+    ShowAttackTelegraph(InSpec, OwnPawn->GetActorLocation(), OwningPC->GetControlRotation().Yaw);
+}
+
+void AHUDManager::HUDTestTelegraphCircle(float InRadius, float InDuration, float InForward, float InRight)
+{
+    ShowTestTelegraph(FAttackTelegraphSpec::MakeCircle(InRadius, InDuration), InForward, InRight);
+}
+
+void AHUDManager::HUDTestTelegraphCone(float InOuterRadius, float InInnerRadius, float InConeAngle, float InDuration, float InForward, float InRight)
+{
+    ShowTestTelegraph(FAttackTelegraphSpec::MakeCone(InOuterRadius, InInnerRadius, InConeAngle, InDuration), InForward, InRight);
+}
+
+void AHUDManager::HUDTestTelegraphRect(float InWidth, float InLength, float InDuration, float InForward, float InRight)
+{
+    ShowTestTelegraph(FAttackTelegraphSpec::MakeRectangle(InWidth, InLength, InDuration), InForward, InRight);
+}
+
+void AHUDManager::HUDTestTelegraphClear()
+{
+    ClearAttackTelegraphs();
 }
 #pragma endregion
 

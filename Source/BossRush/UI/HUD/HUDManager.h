@@ -5,12 +5,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "Types/HBRushTypes.h"
+#include "UI/Telegraph/AttackTelegraphTypes.h"
 #include "HUDManager.generated.h"
 
 class UMainHUDWidget;
 class UTeamStatusWidget;
 class UBossHealthBarWidget;
 class UHBHealthComponent;
+class AAttackTelegraphActor;
 class APawn;
 
 /*
@@ -50,6 +52,20 @@ public:
     // 약점 노출 표시. Boss 파트의 약점 노출 델리게이트가 생기면 그 핸들러에서 부른다
     UFUNCTION(BlueprintCallable, Category = "UI|Boss")
     void SetBossWeakPointExposed(bool bInExposed);
+
+    // ---- 공격 예고 바인딩 지점 ----
+    // 보스 공격 범위를 바닥에 표시 (이 클라이언트에만). 여러 개를 동시에 띄울 수 있다.
+    // Boss 파트의 패턴 예고 방송(Multicast)이 생기면 그 핸들러에서 부른다.
+    // InSpec은 데이터 테이블 등에서 받은 모양 정보, InOrigin·InYaw는 기준 위치와 방향(보통 보스).
+    // 원은 중심, 부채꼴·사각형은 공격이 시작되는 지점이고, 높이는 아래쪽 바닥에 자동으로 맞춘다.
+    // InHitServerTime은 공격이 들어가는 서버 시간 (GameState의 GetServerWorldTimeSeconds 기준).
+    // 넣으면 늦게 받은 클라이언트도 판정 순간에 맞춰 다 찬다. 0 이하면 지금부터 Duration 동안 찬다
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void ShowAttackTelegraph(const FAttackTelegraphSpec& InSpec, const FVector& InOrigin, float InYaw, double InHitServerTime = 0.0);
+
+    // 떠 있는 공격 예고를 모두 지운다. 보스 단계가 끝나거나 보스가 파괴되면 자동으로 불린다
+    UFUNCTION(BlueprintCallable, Category = "UI|Boss")
+    void ClearAttackTelegraphs();
 
 #pragma region Test Commands for MainHUDWidget
     // ---- 테스트용 콘솔 명령 (다른 파트 연동 전 더미 확인용, ` 키 콘솔에서 입력) ----
@@ -127,6 +143,26 @@ public:
     void HUDTestBossBindNearest();
 #pragma endregion
 
+#pragma region Test Commands for AttackTelegraph
+    // ---- 공격 예고 테스트 ----
+    // 거리는 cm, 시간은 초. 방향은 바라보는 쪽이고, 위치는 내 폰에서 앞·오른쪽으로 옮길 수 있다 (음수는 뒤·왼쪽)
+
+    // 원: 반지름, 시간, 앞, 오른쪽. 예: HUDTestTelegraphCircle 300 2 600 0
+    UFUNCTION(Exec)
+    void HUDTestTelegraphCircle(float InRadius = 500.0f, float InDuration = 1.0f, float InForward = 0.0f, float InRight = 0.0f);
+
+    // 부채꼴: 바깥 반지름, 안쪽 반지름(0이면 꽉 찬 부채꼴), 중심각, 시간, 앞, 오른쪽. 예: HUDTestTelegraphCone 800 300 120 2
+    UFUNCTION(Exec)
+    void HUDTestTelegraphCone(float InOuterRadius = 800.0f, float InInnerRadius = 200.0f, float InConeAngle = 90.0f, float InDuration = 1.0f, float InForward = 0.0f, float InRight = 0.0f);
+
+    // 사각형: 가로(좌우 폭), 세로(앞으로 뻗는 길이), 시간, 앞, 오른쪽. 예: HUDTestTelegraphRect 300 1000 2
+    UFUNCTION(Exec)
+    void HUDTestTelegraphRect(float InWidth = 200.0f, float InLength = 800.0f, float InDuration = 1.0f, float InForward = 0.0f, float InRight = 0.0f);
+
+    UFUNCTION(Exec)
+    void HUDTestTelegraphClear();
+#pragma endregion
+
 #pragma region Test Commands for LoadingScreen
     // ---- 로딩 화면 테스트 ----
     // 맵 이동 없이 로딩 화면만 띄움. 예: HUDTestLoading 5 L_Arena_01
@@ -141,6 +177,10 @@ protected:
     // 생성할 메인 HUD 위젯 클래스 (WBP_MainHUD 지정)
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
     TSubclassOf<UMainHUDWidget> MainHUDWidgetClass;
+
+    // 공격 예고 표시 액터 클래스 (BP_AttackTelegraph 지정)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+    TSubclassOf<AAttackTelegraphActor> AttackTelegraphClass;
 
 private:
     void CreateMainHUDWidget();
@@ -183,6 +223,12 @@ private:
     void HandleBossDestroyed(AActor* InDestroyedActor);
 
     TWeakObjectPtr<UHBHealthComponent> BoundBossHealthComponent;
+
+    // 테스트용. 내 폰의 위치와 바라보는 방향을 기준으로 예고를 띄운다
+    void ShowTestTelegraph(FAttackTelegraphSpec InSpec, float InForward, float InRight);
+
+    // 떠 있는 공격 예고 (끝난 것은 스스로 파괴되어 무효화됨)
+    TArray<TWeakObjectPtr<AAttackTelegraphActor>> ActiveTelegraphs;
 
     UPROPERTY(Transient)
     TObjectPtr<UMainHUDWidget> MainHUDWidget;
