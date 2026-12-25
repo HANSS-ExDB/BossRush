@@ -4,6 +4,7 @@
 #include "Player/HBPlayerCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Core/HBHealthComponent.h"
 #include "Engine/LocalPlayer.h"
@@ -36,6 +37,24 @@ static TAutoConsoleVariable<bool> CVarLogCamera(
 	TEXT("hb.Player.LogCamera"),
 	false,
 	TEXT("본인 캐릭터의 스프링암 길이, 소켓 오프셋, FOV를 화면과 로그에 표시한다."));
+#endif
+
+#if !UE_BUILD_SHIPPING
+// 무기 없이 반동을 확인하는 명령. 예) hb.Player.AddRecoil 1.2 0.3 8 (Pitch, Yaw, RecoverySpeed)
+static FAutoConsoleCommandWithWorldAndArgs CmdAddRecoil(
+	TEXT("hb.Player.AddRecoil"),
+	TEXT("본인 캐릭터에 반동 한 발을 더한다. 인자: Pitch Yaw RecoverySpeed"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+		if (AHBPlayerCharacter* Character = PlayerController ? Cast<AHBPlayerCharacter>(PlayerController->GetPawn()) : nullptr)
+		{
+			const float Pitch = Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 1.2f;
+			const float Yaw = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.0f;
+			const float RecoverySpeed = Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 8.0f;
+			Character->AddRecoil(Pitch, Yaw, RecoverySpeed);
+		}
+	}));
 #endif
 
 AHBPlayerCharacter::AHBPlayerCharacter(const FObjectInitializer& ObjectInitializer)
@@ -77,6 +96,7 @@ void AHBPlayerCharacter::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UpdateCamera(DeltaSeconds);
+	UpdateRecoil(DeltaSeconds);
 
 #if ENABLE_DRAW_DEBUG
 	if (CVarDrawAimPoint.GetValueOnGameThread())
@@ -166,6 +186,7 @@ void AHBPlayerCharacter::PawnClientRestart()
 
 	// 카메라 보간은 본인 화면에서만 적용 -> Tick을 본인 화면에서만 활성화
 	SetActorTickEnabled(true);
+	ResetRecoil();
 
 	// 조준·사격 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
 	SetAiming(false);
@@ -373,6 +394,107 @@ FVector AHBPlayerCharacter::GetAimPoint() const
 	return bHit ? Hit.ImpactPoint : TraceEnd;
 }
 
+
+void AHBPlayerCharacter::AddRecoil(float Pitch, float Yaw, float RecoverySpeed)
+{
+	// 카메라는 본인 화면에만 있다.
+	if (!IsLocallyControlled() || !Controller)
+	{
+		return;
+	}
+
+	if (!FMath::IsFinite(Pitch) || !FMath::IsFinite(Yaw) || !FMath::IsFinite(RecoverySpeed))
+	{
+		UE_LOG(LogHBPlayer, Warning, TEXT("AddRecoil: 잘못된 반동 값이라 무시합니다."));
+		return;
+	}
+
+	// 반동이 없던 상태에서 시작하면, 지금 시점을 기준으로 플레이어 입력을 재기 시작한다.
+	if (PendingRecoil.IsZero() && RecoverableRecoil.IsZero())
+	{
+		LastRecoilControlRotation = Controller->GetControlRotation();
+	}
+
+	PendingRecoil += FVector2D(Pitch, Yaw);
+	RecoilRecoverySpeed = RecoverySpeed;
+}
+
+void AHBPlayerCharacter::UpdateRecoil(float DeltaSeconds)
+{
+	if (PendingRecoil.IsZero() && RecoverableRecoil.IsZero())
+	{
+		return;
+	}
+
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	if (!PlayerController)
+	{
+		ResetRecoil();
+		return;
+	}
+
+	FRotator ControlRotation = PlayerController->GetControlRotation();
+
+	// 1. 플레이어가 마우스로 직접 되돌린 만큼은 회복량에서 뺀다. 빼지 않으면 회복이 겹쳐 조준점이 원래보다 아래로 내려간다.
+	const FRotator PlayerDelta = (ControlRotation - LastRecoilControlRotation).GetNormalized();
+	auto ReduceByPlayerInput = [](double& Recoverable, double Input)
+	{
+		if (Recoverable * Input < 0.0)
+		{
+			Recoverable = FMath::Sign(Recoverable) * FMath::Max(0.0, FMath::Abs(Recoverable) - FMath::Abs(Input));
+		}
+	};
+	ReduceByPlayerInput(RecoverableRecoil.X, PlayerDelta.Pitch);
+	ReduceByPlayerInput(RecoverableRecoil.Y, PlayerDelta.Yaw);
+
+	// 2. 쌓인 반동을 몇 프레임에 나눠 더한다. 한 번에 더하면 화면이 뚝 끊겨 보인다.
+	constexpr float RecoilApplySpeed = 30.0f;
+	const FVector2D RemainingRecoil = FMath::Vector2DInterpTo(PendingRecoil, FVector2D::ZeroVector, DeltaSeconds, RecoilApplySpeed);
+	const FVector2D ApplyStep = PendingRecoil - RemainingRecoil;
+	PendingRecoil = RemainingRecoil;
+
+	// 3. 이미 더한 반동을 RecoverySpeed로 되돌린다. 연사 중에도 되돌리므로 시점이 끝없이 올라가지 않는다.
+	FVector2D RecoverStep = FVector2D::ZeroVector;
+	if (RecoilRecoverySpeed > 0.0f)
+	{
+		RecoverStep = RecoverableRecoil - FMath::Vector2DInterpTo(RecoverableRecoil, FVector2D::ZeroVector, DeltaSeconds, RecoilRecoverySpeed);
+	}
+
+	// 4. 시점에 반영한다. 위아래는 카메라가 허용하는 각도를 넘지 않게 한다.
+	const double OldPitch = FRotator::NormalizeAxis(ControlRotation.Pitch);
+	double NewPitch = OldPitch + ApplyStep.X - RecoverStep.X;
+	if (const APlayerCameraManager* CameraManager = PlayerController->PlayerCameraManager)
+	{
+		NewPitch = FMath::Clamp(NewPitch, static_cast<double>(CameraManager->ViewPitchMin), static_cast<double>(CameraManager->ViewPitchMax));
+	}
+	ControlRotation.Pitch = NewPitch;
+	ControlRotation.Yaw += ApplyStep.Y - RecoverStep.Y;
+	PlayerController->SetControlRotation(ControlRotation);
+	LastRecoilControlRotation = PlayerController->GetControlRotation();
+
+	// 5. 되돌릴 양을 갱신한다. Pitch는 각도 제한에 막힌 만큼을 빼기 위해 실제로 움직인 양을 쓴다.
+	if (RecoilRecoverySpeed > 0.0f)
+	{
+		RecoverableRecoil.X += NewPitch - OldPitch;
+		RecoverableRecoil.Y += ApplyStep.Y - RecoverStep.Y;
+	}
+	else
+	{
+		RecoverableRecoil = FVector2D::ZeroVector;
+	}
+
+	// 계산 오차로 아주 작은 값이 남아 계속 도는 것을 막는다.
+	if (PendingRecoil.IsNearlyZero() && RecoverableRecoil.IsNearlyZero())
+	{
+		ResetRecoil();
+	}
+}
+
+void AHBPlayerCharacter::ResetRecoil()
+{
+	PendingRecoil = FVector2D::ZeroVector;
+	RecoverableRecoil = FVector2D::ZeroVector;
+}
 
 void AHBPlayerCharacter::ApplyPlayerStats()
 {

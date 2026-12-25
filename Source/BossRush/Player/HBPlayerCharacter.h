@@ -51,6 +51,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Aim")
 	virtual FVector GetAimPoint() const override;
 
+	// IHBAimProvider. 한 발의 반동을 쌓아 둔다. 실제 시점 이동과 회복은 UpdateRecoil이 나눠서 한다.
+	UFUNCTION(BlueprintCallable, Category = "Aim")
+	virtual void AddRecoil(float Pitch, float Yaw, float RecoverySpeed) override;
+
 	//
 	UPROPERTY(BlueprintAssignable, Category = "Aim")
 	FOnAimStateChanged OnAimStateChanged;
@@ -113,6 +117,20 @@ private:
 
 	// Spring Arm, Offset, FOV값을 조준 상태에 맞는 값으로 보간한다.
 	void UpdateCamera(float DeltaSeconds);
+
+	// 쌓인 반동을 시점에 나눠 더하고, 올라간 만큼 되돌린다. 본인 화면의 Tick에서만 부른다.
+	void UpdateRecoil(float DeltaSeconds);
+
+	// 남은 반동과 회복량을 지운다.
+	void ResetRecoil();
+
+	// 반동 값. X: Pitch(위 +), Y: Yaw(오른쪽 +), 단위: 도
+	FVector2D PendingRecoil = FVector2D::ZeroVector;		// 아직 시점에 더하지 않은 양
+	FVector2D RecoverableRecoil = FVector2D::ZeroVector;	// 시점에 더했고 앞으로 되돌릴 양
+	float RecoilRecoverySpeed = 0.0f;
+
+	// 지난 UpdateRecoil이 끝났을 때의 시점. 그 뒤로 플레이어가 마우스로 움직인 양을 구한다.
+	FRotator LastRecoilControlRotation = FRotator::ZeroRotator;
 
 	void Input_Move(const FInputActionValue& Value);
 	void Input_Look(const FInputActionValue& Value);
