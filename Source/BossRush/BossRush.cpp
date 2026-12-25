@@ -3,5 +3,7 @@
 #include "BossRush.h"
 #include "Modules/ModuleManager.h"
 
+DEFINE_LOG_CATEGORY(LogHBRush);
+
 IMPLEMENT_PRIMARY_GAME_MODULE( FDefaultGameModuleImpl, BossRush, "BossRush" );
  

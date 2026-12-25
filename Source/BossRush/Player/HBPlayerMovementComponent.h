@@ -1,0 +1,62 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "HBPlayerMovementComponent.generated.h"
+
+/**
+ * 플레이어 이동, 조준 상태를 이동 예측(Saved Move)에 실어, 클라이언트와 서버가 같은 속도로 계산하게 한다.
+ * 단순히 MaxSpeed값만 바꾼다면, 네트워크 지연시 클라이언트와 서버의 속도가 달라질 수 있기 때문이다.
+ */
+UCLASS()
+class BOSSRUSH_API UHBPlayerMovementComponent : public UCharacterMovementComponent
+{
+	GENERATED_BODY()
+	
+public:
+	virtual float GetMaxSpeed() const override;
+	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
+	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+
+	void SetWantsToAim(bool bNewWantsToAim) { bWantsToAim = bNewWantsToAim; }
+	bool WantsToAim() const { return bWantsToAim; }
+
+	// 조준 중 이동속도 배율. 캐릭터가 DA_Player_Default의 ADSSpeedMultiplier로 채운다.
+	float AimSpeedMultiplier = 1.0f;
+
+protected:
+	virtual bool ClientUpdatePositionAfterServerUpdate() override;
+
+private:
+	bool bWantsToAim = false;
+
+};
+
+// 이동 한 번의 기록. 조준 여부를 함께 저장한다.
+// 이동 위치와 조준 여부를 Server, Client가 값, 상태를 비교하기 위한 클래스이다.
+class FHBSavedMove_Player : public FSavedMove_Character
+{
+	using Super = FSavedMove_Character;
+
+public:
+	virtual void Clear() override;
+	virtual void SetMoveFor(ACharacter* Character, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
+	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override;
+	virtual uint8 GetCompressedFlags() const override;
+
+private:
+	bool bSavedWantsToAim = false;
+};
+
+// 위의 기록을 쓰게 하는 예측 데이터
+class FHBNetworkPredictionData_Client_Player : public FNetworkPredictionData_Client_Character
+{
+	using Super = FNetworkPredictionData_Client_Character;
+
+public:
+	explicit FHBNetworkPredictionData_Client_Player(const UCharacterMovementComponent& ClientMovement);
+
+	virtual FSavedMovePtr AllocateNewMove() override;
+};

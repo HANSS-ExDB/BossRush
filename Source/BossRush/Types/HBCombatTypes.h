@@ -1,9 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/EngineTypes.h"   // ECollisionChannel
 #include "HBCombatTypes.generated.h"
 
 class AController;
+
+/** 프로젝트 공용 충돌 채널. DefaultEngine.ini에서 추가한 채널에 코드용 이름을 붙인다. */
+namespace HBCollision
+{
+	/** "WeaponTrace" 트레이스 채널 (ECC_GameTraceChannel2). 사격·조준점 트레이스는 모두 이 이름을 쓴다. */
+	inline constexpr ECollisionChannel WeaponTrace = ECC_GameTraceChannel2;
+}
 
 /** 피격 부위. 배율은 DT_HitZoneMultiplier에서 읽는다 (Row Name = 이 enum 이름). */
 UENUM(BlueprintType)

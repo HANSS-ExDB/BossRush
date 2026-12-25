@@ -1,5 +1,12 @@
 #include "Core/HBHealthComponent.h"
+#include "BossRush.h"
+#include "Combat/HBHitZoneMultiplierRow.h"
+#include "Core/HBGameMode.h"
+#include "Core/HBGameRulesDataAsset.h"
+#include "Engine/DataTable.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "UnrealEngine.h"
 
 UHBHealthComponent::UHBHealthComponent()
 {
@@ -17,7 +24,44 @@ void UHBHealthComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 
 void UHBHealthComponent::ApplyDamage(const FHBDamageInfo& DamageInfo)
 {
-	// TODO(Core): DT_HitZoneMultiplier 배율 적용, 체력 차감(SetHealth), 0이면 OnHealthDepleted 방송
+	// 체력은 서버만 바꾼다. 이미 0이면 다시 판정하지 않는다 (다운 중 피격으로 다운이 두 번 되는 것 방지).
+	if (!GetOwner() || !GetOwner()->HasAuthority() || CurrentHP <= 0.0f || DamageInfo.BaseDamage <= 0.0f)
+	{
+		return;
+	}
+
+	const float Damage = DamageInfo.BaseDamage * GetHitZoneMultiplier(DamageInfo.HitZone);
+	SetHealth(CurrentHP - Damage, MaxHP);
+
+	UE_LOG(LogHBRush, Verbose, TEXT("피해: %s %.1f (%s) → HP %.1f / %.1f"),
+		*GetNameSafe(GetOwner()), Damage, *UEnum::GetValueAsString(DamageInfo.HitZone), CurrentHP, MaxHP);
+
+	if (CurrentHP <= 0.0f)
+	{
+		OnHealthDepleted.Broadcast(DamageInfo);
+	}
+}
+
+float UHBHealthComponent::GetHitZoneMultiplier(EHBHitZone HitZone) const
+{
+	const AHBGameMode* HBGameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AHBGameMode>() : nullptr;
+	const UHBGameRulesDataAsset* GameRules = HBGameMode ? HBGameMode->GetGameRules() : nullptr;
+	const UDataTable* Table = GameRules ? GameRules->HitZoneMultiplierTable.Get() : nullptr;
+	if (!Table)
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("부위 배율 표 없음: 배율 1 (GameRules의 HitZoneMultiplierTable 지정)"));
+		return 1.0f;
+	}
+
+	// 행 이름 = enum 이름 ("Body", "Head", "Limb", "WeakPoint")
+	const FName RowName(*StaticEnum<EHBHitZone>()->GetNameStringByValue(static_cast<int64>(HitZone)));
+	const FHBHitZoneMultiplierRow* Row = Table->FindRow<FHBHitZoneMultiplierRow>(RowName, TEXT("HitZoneMultiplier"), false);
+	if (!Row)
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("부위 배율 행 없음: %s, 배율 1 (%s)"), *RowName.ToString(), *Table->GetName());
+		return 1.0f;
+	}
+	return Row->DamageMultiplier;
 }
 
 void UHBHealthComponent::SetHealth(float NewCurrentHP, float NewMaxHP)
@@ -34,5 +78,6 @@ void UHBHealthComponent::SetHealth(float NewCurrentHP, float NewMaxHP)
 
 void UHBHealthComponent::OnRep_Health()
 {
+	UE_LOG(LogHBRush, Verbose, TEXT("[%s] HP: %s %.1f / %.1f"), *GetDebugStringForWorld(GetWorld()), *GetNameSafe(GetOwner()), CurrentHP, MaxHP);
 	OnHealthChanged.Broadcast(CurrentHP, MaxHP);
 }

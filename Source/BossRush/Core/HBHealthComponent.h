@@ -47,6 +47,9 @@ protected:
 	UFUNCTION()
 	void OnRep_Health();
 
+	/** GameRules의 HitZoneMultiplierTable에서 부위 배율을 읽는다. 표나 행이 없으면 1 (서버 전용) */
+	float GetHitZoneMultiplier(EHBHitZone HitZone) const;
+
 	UPROPERTY(ReplicatedUsing = OnRep_Health, VisibleInstanceOnly, Category = "Health")
 	float CurrentHP = 100.0f;
 
