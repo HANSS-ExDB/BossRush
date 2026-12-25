@@ -10,10 +10,12 @@
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "Interfaces/HBWeaponHandler.h"
 #include "Player/HBPlayerInputConfig.h"
 #include "Player/HBPlayerStatsDataAsset.h"
 #include "DrawDebugHelpers.h"
@@ -53,6 +55,26 @@ static FAutoConsoleCommandWithWorldAndArgs CmdAddRecoil(
 			const float Yaw = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.0f;
 			const float RecoverySpeed = Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 8.0f;
 			Character->AddRecoil(Pitch, Yaw, RecoverySpeed);
+		}
+	}));
+
+// Combat의 재장전 없이 재장전 태그의 반응을 확인하는 명령. 서버(호스트) 창에서만 동작하고, 모든 플레이어 캐릭터에 적용한다.
+// 예) hb.Player.SetReloading 1 (켜기) / 0 (끄기)
+static FAutoConsoleCommandWithWorldAndArgs CmdSetReloading(
+	TEXT("hb.Player.SetReloading"),
+	TEXT("모든 플레이어 캐릭터의 재장전 태그를 켜거나 끈다 (서버 전용). 인자: 1 또는 0"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || World->GetNetMode() == NM_Client)
+		{
+			UE_LOG(LogHBPlayer, Warning, TEXT("hb.Player.SetReloading: 서버(호스트) 창에서 입력하세요."));
+			return;
+		}
+
+		const bool bReloading = Args.IsValidIndex(0) && FCString::Atoi(*Args[0]) != 0;
+		for (TActorIterator<AHBPlayerCharacter> It(World); It; ++It)
+		{
+			It->SetStateTag(HBGameplayTags::State_Player_Reloading, bReloading);
 		}
 	}));
 #endif
@@ -264,6 +286,11 @@ void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 
 		UpdateFacingMode();
 	}
+	else if (Tag == HBGameplayTags::State_Player_Reloading)
+	{
+		// 재장전은 본인 화면도 서버 값을 따른다. 재장전을 시작할 수 있는지는 서버가 정하기 때문이다.
+		HandleReloadingChanged(bEnabled);
+	}
 }
 
 void AHBPlayerCharacter::ApplyAimState(bool bAiming)
@@ -303,7 +330,38 @@ bool AHBPlayerCharacter::CanAimWhileReloading() const
 
 bool AHBPlayerCharacter::IsReloading() const
 {
-	return false;
+	return HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
+void AHBPlayerCharacter::HandleReloadingChanged(bool bReloading)
+{
+	// 재장전이 실제로 시작되면 조준을 푼다. 탄창이 가득 차 재장전이 시작되지 않으면 태그가 켜지지 않으므로 조준이 유지된다.
+	// 조준은 본인 입력이 기준이라 본인 화면에서만 푼다. 서버와 다른 사람 화면에는 이동 플래그와 태그로 전달된다.
+	// 재장전이 끝났을 때 조준 키를 계속 누르고 있어도 다시 조준하지 않는다. 키를 다시 눌러야 한다.
+	if (bReloading && IsLocallyControlled() && !CanAimWhileReloading())
+	{
+		SetAiming(false);
+	}
+
+	// 태그가 모든 화면에 복제되므로 동작도 각 화면에서 재생한다.
+	// StopAnimMontage에 nullptr을 넘기면 다른 몽타주까지 멈추므로 먼저 확인한다.
+	if (!ReloadMontage)
+	{
+		return;
+	}
+	if (bReloading)
+	{
+		PlayAnimMontage(ReloadMontage);
+	}
+	else
+	{
+		StopAnimMontage(ReloadMontage);
+	}
+}
+
+IHBWeaponHandler* AHBPlayerCharacter::GetWeaponHandler() const
+{
+	return Cast<IHBWeaponHandler>(FindComponentByInterface(UHBWeaponHandler::StaticClass()));
 }
 
 void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
@@ -625,12 +683,20 @@ void AHBPlayerCharacter::Input_FireStarted()
 	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
 	SetFireStance(true);
 
-	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 StartFire()를 부른다.
+	// 무기가 없으면 자세만 바뀐다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->StartFire();
+	}
 }
 
 void AHBPlayerCharacter::Input_FireCompleted()
 {
-	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 StopFire()를 부른다.
+	// 발사는 바로 멈추고, 자세만 아래에서 잠시 유지한다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->StopFire();
+	}
 
 	// 한 발씩 끊어 쏠 때 몸이 계속 돌아가지 않게, 키를 떼도 잠시 사격 자세를 유지한다.
 	const float HoldTime = PlayerStats ? PlayerStats->FireStanceHoldTime : 0.0f;
@@ -644,13 +710,9 @@ void AHBPlayerCharacter::Input_FireCompleted()
 
 void AHBPlayerCharacter::Input_ReloadStarted()
 {
-	// 재장전을 시작하면 조준을 푼다.
-	// 재장전이 끝났을 때 조준 키를 계속 누르고 있어도 다시 조준하지 않는다. 키를 다시 눌러야 한다.
-	if (!CanAimWhileReloading())
+	// 요청만 보낸다. 재장전이 시작되면 서버가 재장전 태그를 켜고, 조준 해제와 동작은 HandleReloadingChanged가 한다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
 	{
-		SetAiming(false);
+		WeaponHandler->Reload();
 	}
-
-	// TODO(F-3): IHBWeaponHandler가 들어오면 여기서 Reload()를 부른다.
-	// 탄창이 가득 차 재장전이 시작되지 않는 경우에는 조준을 풀지 않도록, Reload() 결과를 보고 푸는 것으로 바꾼다.
 }

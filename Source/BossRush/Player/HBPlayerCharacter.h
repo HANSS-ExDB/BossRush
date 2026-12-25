@@ -8,6 +8,8 @@
 #include "HBPlayerCharacter.generated.h"
 
 // 클래스 선언
+class IHBWeaponHandler;			// 무기 조작 (Combat의 무기 컴포넌트가 구현)
+class UAnimMontage;				// 몽타주
 class UCameraComponent;			// 카메라
 class USpringArmComponent;		// 스프링암
 class UHBPlayerInputConfig;		// 플레이어 입력
@@ -82,6 +84,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Data")
 	TObjectPtr<UHBPlayerInputConfig> InputConfig;
 
+	// 재장전 상체 동작. 재장전 태그가 켜지면 재생하고 꺼지면 멈춘다. AM_Player_Rifle_Reload
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Player|Animation")
+	TObjectPtr<UAnimMontage> ReloadMontage;
+
 	// AHBCharacterBase. 상태 태그가 켜지거나 꺼질 때 (서버의 SetStateTag, 클라이언트의 복제 모두)
 	virtual void OnStateTagChanged(FGameplayTag Tag, bool bEnabled) override;
 
@@ -112,8 +118,15 @@ private:
 	// 나중에 업그레이드·모드로 조준 유지를 넣을 때 이 함수만 바꾼다.
 	bool CanAimWhileReloading() const;
 
-	// 재장전 중인지. TODO(F-3): Combat IHBWeaponHandler::IsReloading()이 들어오면 연결한다. 그전에는 항상 false.
+	// 재장전 중인지. 상태 태그 State.Player.Reloading (Combat이 서버에서 켜고 끈다).
 	bool IsReloading() const;
+
+	// 재장전 태그가 켜지거나 꺼졌을 때. 조준을 풀고 재장전 동작을 재생하거나 멈춘다.
+	void HandleReloadingChanged(bool bReloading);
+
+	// 캐릭터에 붙은 무기 컴포넌트를 인터페이스로 찾는다. 없으면 nullptr.
+	// Combat 헤더를 직접 include하지 않기 위해 인터페이스로만 부른다.
+	IHBWeaponHandler* GetWeaponHandler() const;
 
 	// Spring Arm, Offset, FOV값을 조준 상태에 맞는 값으로 보간한다.
 	void UpdateCamera(float DeltaSeconds);
