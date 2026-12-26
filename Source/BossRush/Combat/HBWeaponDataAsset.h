@@ -42,6 +42,11 @@ public:
 	// 600 RPM은 초당 10발, 발사 간격 0.1초에 해당한다.
 	float FireRate = 600.0f;
 
+	// 발사 버튼을 누르고 있는 동안 계속 발사하는지 설정한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|Fire")
+	// true면 연사(AR, SMG), false면 누를 때마다 한 발(샷건, 권총)이다.
+	bool bIsAutomatic = true;
+
 	// 한 번 발사할 때 나가는 탄환 또는 산탄 펠릿 수를 설정한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|Fire", meta = (ClampMin = "1"))
 	// AR은 한 번 발사할 때 탄환 하나를 발사한다.

@@ -4,24 +4,29 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/TimerHandle.h"
+#include "Interfaces/HBWeaponHandler.h"
 #include "HBWeaponComponent.generated.h"
 
 class AController;
 class AHBWeaponActor;
 struct FCollisionQueryParams;
 
+/** 한 발을 쐈을 때 모든 머신에서 불린다. 사격 애니메이션, 사운드 같은 연출에 쓴다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHBOnWeaponFired);
+
 /**
  * 장착한 무기의 사격을 처리하는 컴포넌트.
  * - 무기 수치는 장착한 AHBWeaponActor의 UHBWeaponDataAsset에서 읽는다.
- * - 클라이언트는 "한 발 쏘겠다"는 요청만 보내고, 트레이스와 피격 판정은 서버에서만 실행한다.
+ * - 클라이언트는 발사 버튼을 누르고 뗀 것만 알리고, 연사 간격과 트레이스, 피격 판정은 서버에서만 처리한다.
  * - 피해 대상은 항상 총구 기준 트레이스로 확정한다. 카메라 트레이스는 조준점을 찾는 데만 쓴다.
  * - 부위 배율은 적용하지 않는다. 피격 부위만 판정해 전달하고, 배율은 대상 HealthComponent가 처리한다.
  * - 서버는 DataAsset의 FireRate(RPM)로 최소 발사 간격을 검사한다.
  *
- * 이번 단계 범위: 단발 사격. 연사, 탄약, 재장전, 반동, 탄퍼짐, 펠릿은 포함하지 않는다.
+ * 현재 범위: 단발과 연사. 탄약, 재장전, 반동, 탄퍼짐, 펠릿은 포함하지 않는다.
  */
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
-class BOSSRUSH_API UHBWeaponComponent : public UActorComponent
+class BOSSRUSH_API UHBWeaponComponent : public UActorComponent, public IHBWeaponHandler
 {
 	GENERATED_BODY()
 
@@ -47,13 +52,47 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Weapon")
 	void RequestFireSingleShot();
 
+	/** IHBWeaponHandler. 연사 무기는 StopFire를 부를 때까지 계속 쏘고, 단발 무기는 한 발만 쏜다. */
+	virtual void StartFire() override;
+
+	/** IHBWeaponHandler. 연사를 멈춘다. 단발 무기에서는 아무 영향이 없다. */
+	virtual void StopFire() override;
+
+	/** IHBWeaponHandler. 재장전은 아직 구현하지 않았다. 현재는 아무 동작도 하지 않는다. */
+	virtual void Reload() override;
+
+	/** IHBWeaponHandler. 소유 캐릭터의 State.Player.Reloading 태그를 읽는다. 별도 bool로 저장하지 않는다. */
+	virtual bool IsReloading() const override;
+
+	/**
+	 * 한 발을 쐈을 때 호스트와 모든 클라이언트에서 불린다. 연출용이며 피해 판정에는 쓰지 않는다.
+	 * 빗나가거나 총구가 벽에 막혀 총알이 나가지 않은 경우에도 불린다.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Weapon")
+	FHBOnWeaponFired OnWeaponFired;
+
 protected:
+	/** 컴포넌트가 사라질 때 연사 타이머를 정리한다. */
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	// 서버가 확정한 발사를 호스트와 모든 클라이언트에 알린다.
+	// 연사 중 자주 호출되고 한 번 유실되어도 연출만 빠지므로 Unreliable로 보낸다.
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastWeaponFired();
+
 	
 	 // 클라이언트의 한 발 사격 요청을 서버로 전달한다.
 	 // 클라이언트가 계산한 조준점, 피격 대상, 피격 부위는 보내지 않는다.
 	 // 서버가 자신이 가진 정보로 다시 판정하고, 발사 간격도 서버에서 검사한다.
 	UFUNCTION(Server, Reliable)
 	void ServerFireSingleShot();
+
+	// 발사 버튼을 누른 것과 뗀 것을 서버에 알린다. 연사 간격은 서버 타이머가 관리한다.
+	UFUNCTION(Server, Reliable)
+	void ServerStartFire();
+
+	UFUNCTION(Server, Reliable)
+	void ServerStopFire();
 
 	// 현재 장착한 무기. 서버에서 설정하고 클라이언트로 복제한다.
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
@@ -70,6 +109,15 @@ protected:
 private:
 	// 서버에서 실제 한 발을 판정하고 피해를 전달한다.
 	void PerformServerSingleShot();
+
+	// 서버 전용. 연사 무기면 다음 발사를 예약한다.
+	void ScheduleNextAutomaticShot();
+
+	// 서버 전용. 예약한 시간이 되면 한 발 쏘고 다음 발사를 예약한다.
+	void HandleAutomaticFire();
+
+	// 예약된 연사를 취소한다.
+	void StopAutomaticFire();
 
 	 // Owner를 조종하는 컨트롤러의 시점(위치, 방향)을 얻는다.
 	 // 서버에서 얻는 값은 서버가 알고 있는 카메라 정보이며,
@@ -92,4 +140,7 @@ private:
 
 	// 서버에서 다음 발사를 허용하는 월드 시간(초). 서버에서만 갱신한다.
 	double NextAllowedFireTime = 0.0;
+
+	// 연사의 다음 발사를 예약하는 타이머. 서버에서만 사용한다.
+	FTimerHandle AutomaticFireTimerHandle;
 };
