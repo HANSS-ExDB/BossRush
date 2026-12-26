@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
+#include "Interfaces/HBAimProvider.h"  // AddRecoil
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -206,7 +207,11 @@ void UHBWeaponComponent::ClientApplyRecoil_Implementation(float Pitch, float Yaw
 
 	UE_LOG(LogHBWeapon, Verbose, TEXT("Recoil: Pitch %.2f, Yaw %.2f, RecoverySpeed %.1f"), Pitch, Yaw, RecoverySpeed);
 
-	// TODO: IHBAimProvider에 AddRecoil이 추가되면 여기서 호출한다.
+	// 시점을 올리고 되돌리는 것은 Player가 처리한다. 한 발에 한 번만 불러야 한다.
+	if (IHBAimProvider* AimProvider = Cast<IHBAimProvider>(GetOwner()))
+	{
+		AimProvider->AddRecoil(Pitch, Yaw, RecoverySpeed);
+	}
 }
 
 void UHBWeaponComponent::ScheduleNextAutomaticShot()
@@ -340,6 +345,9 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	// 발사가 확정됐으므로 모든 머신에 알린다. 사격 애니메이션은 이 알림을 받아 재생한다.
 	MulticastWeaponFired();
 
+	// 반동은 쏜 플레이어에게만 보낸다. 사격 애니메이션과 맞추기 위해 빗나가거나 총구가 막혀도 준다.
+	SendRecoil(*WeaponData);
+
 	// ViewRotation.Vector()는 회전값을 단위 벡터로 변환한다. (방향만 나타내고 크기는 1)
 	const FVector ViewDirection = ViewRotation.Vector();
 
@@ -457,12 +465,6 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		}
 	}
 #endif
-
-	// 빗나가도 총알은 나갔으므로 반동을 준다. 총구가 막혀 발사되지 않았으면 주지 않는다.
-	if (!bShotBlocked)
-	{
-		SendRecoil(*WeaponData);
-	}
 
 	if (bShotBlocked || !bShotHit)
 	{
