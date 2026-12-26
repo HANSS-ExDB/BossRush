@@ -23,6 +23,10 @@ public:
 	void SetWantsToAim(bool bNewWantsToAim) { bWantsToAim = bNewWantsToAim; }
 	bool WantsToAim() const { return bWantsToAim; }
 
+	// 사격 자세 (사격 중 + 키를 뗀 뒤 유지 시간). 속도는 바꾸지 않고 몸 방향만 바꾼다.
+	void SetWantsFireStance(bool bNewWantsFireStance) { bWantsFireStance = bNewWantsFireStance; }
+	bool WantsFireStance() const { return bWantsFireStance; }
+
 	// 조준 중 이동속도 배율. 캐릭터가 DA_Player_Default의 ADSSpeedMultiplier로 채운다.
 	float AimSpeedMultiplier = 1.0f;
 
@@ -31,10 +35,12 @@ protected:
 
 private:
 	bool bWantsToAim = false;
+	bool bWantsFireStance = false;
 
 };
 
-// 이동 한 번의 기록. 조준 여부를 함께 저장한다.
+// 이동 한 번의 기록. 조준 여부와 사격 자세 여부를 함께 저장한다.
+// 이동 플래그 번호: FLAG_Custom_0 조준, FLAG_Custom_1 질주(4주차 예정), FLAG_Custom_2 사격 자세
 // 이동 위치와 조준 여부를 Server, Client가 값, 상태를 비교하기 위한 클래스이다.
 class FHBSavedMove_Player : public FSavedMove_Character
 {
@@ -48,6 +54,7 @@ public:
 
 private:
 	bool bSavedWantsToAim = false;
+	bool bSavedWantsFireStance = false;
 };
 
 // 위의 기록을 쓰게 하는 예측 데이터

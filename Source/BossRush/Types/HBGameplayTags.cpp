@@ -4,6 +4,7 @@ namespace HBGameplayTags
 {
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Downed, "State.Player.Downed");
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Reviving, "State.Player.Reviving");
+	UE_DEFINE_GAMEPLAY_TAG(State_Player_FireStance, "State.Player.FireStance");
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Sprinting, "State.Player.Sprinting");
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Aiming, "State.Player.Aiming");
 	UE_DEFINE_GAMEPLAY_TAG(State_Player_Reloading, "State.Player.Reloading");
