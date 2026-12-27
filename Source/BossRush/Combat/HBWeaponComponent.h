@@ -10,6 +10,7 @@
 
 class AController;
 class AHBWeaponActor;
+class UHBWeaponDataAsset;
 struct FCollisionQueryParams;
 
 /** 한 발을 쐈을 때 모든 머신에서 불린다. 사격 애니메이션, 사운드 같은 연출에 쓴다. */
@@ -23,7 +24,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHBOnWeaponFired);
  * - 부위 배율은 적용하지 않는다. 피격 부위만 판정해 전달하고, 배율은 대상 HealthComponent가 처리한다.
  * - 서버는 DataAsset의 FireRate(RPM)로 최소 발사 간격을 검사한다.
  *
- * 현재 범위: 단발과 연사. 탄약, 재장전, 반동, 탄퍼짐, 펠릿은 포함하지 않는다.
+ * 현재 범위: 단발과 연사, 반동 값 계산과 전달. 탄약, 재장전, 탄퍼짐, 펠릿은 포함하지 않는다.
+ * 반동으로 카메라를 움직이고 되돌리는 것은 Player가 맡는다.
  */
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
 class BOSSRUSH_API UHBWeaponComponent : public UActorComponent, public IHBWeaponHandler
@@ -94,6 +96,11 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerStopFire();
 
+	// 서버가 계산한 반동을 쏜 플레이어의 화면에만 전달한다. 단위는 도이며 Pitch 양수는 위, Yaw 양수는 오른쪽이다.
+	// 화면 연출용이라 한 번 유실되어도 문제가 없으므로 Unreliable로 보낸다.
+	UFUNCTION(Client, Unreliable)
+	void ClientApplyRecoil(float Pitch, float Yaw, float RecoverySpeed);
+
 	// 현재 장착한 무기. 서버에서 설정하고 클라이언트로 복제한다.
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
 	TObjectPtr<AHBWeaponActor> EquippedWeapon;
@@ -109,6 +116,9 @@ protected:
 private:
 	// 서버에서 실제 한 발을 판정하고 피해를 전달한다.
 	void PerformServerSingleShot();
+
+	// 서버 전용. 무기 데이터로 한 발의 반동을 계산해 쏜 플레이어에게 보낸다.
+	void SendRecoil(const UHBWeaponDataAsset& WeaponData);
 
 	// 서버 전용. 연사 무기면 다음 발사를 예약한다.
 	void ScheduleNextAutomaticShot();
