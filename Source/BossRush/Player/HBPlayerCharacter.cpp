@@ -10,17 +10,20 @@
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "Interfaces/HBWeaponHandler.h"
 #include "Player/HBPlayerInputConfig.h"
 #include "Player/HBPlayerStatsDataAsset.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
-#include "Net/UnrealNetwork.h"
 #include "Player/HBPlayerMovementComponent.h"
+#include "Types/HBGameplayTags.h"
 #include "Types/HBCombatTypes.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
@@ -52,6 +55,26 @@ static FAutoConsoleCommandWithWorldAndArgs CmdAddRecoil(
 			const float Yaw = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.0f;
 			const float RecoverySpeed = Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 8.0f;
 			Character->AddRecoil(Pitch, Yaw, RecoverySpeed);
+		}
+	}));
+
+// Combat의 재장전 없이 재장전 태그의 반응을 확인하는 명령. 서버(호스트) 창에서만 동작하고, 모든 플레이어 캐릭터에 적용한다.
+// 예) hb.Player.SetReloading 1 (켜기) / 0 (끄기)
+static FAutoConsoleCommandWithWorldAndArgs CmdSetReloading(
+	TEXT("hb.Player.SetReloading"),
+	TEXT("모든 플레이어 캐릭터의 재장전 태그를 켜거나 끈다 (서버 전용). 인자: 1 또는 0"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || World->GetNetMode() == NM_Client)
+		{
+			UE_LOG(LogHBPlayer, Warning, TEXT("hb.Player.SetReloading: 서버(호스트) 창에서 입력하세요."));
+			return;
+		}
+
+		const bool bReloading = Args.IsValidIndex(0) && FCString::Atoi(*Args[0]) != 0;
+		for (TActorIterator<AHBPlayerCharacter> It(World); It; ++It)
+		{
+			It->SetStateTag(HBGameplayTags::State_Player_Reloading, bReloading);
 		}
 	}));
 #endif
@@ -103,13 +126,6 @@ void AHBPlayerCharacter::Tick(float DeltaSeconds)
 		DrawDebugSphere(GetWorld(), GetAimPoint(), 8.0f, 12, FColor::Red);
 	}
 #endif
-}
-
-void AHBPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-
-	DOREPLIFETIME_CONDITION(AHBPlayerCharacter, bIsAiming, COND_SkipOwner);
 }
 
 void AHBPlayerCharacter::BeginPlay()
@@ -170,6 +186,20 @@ void AHBPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		Input->BindAction(InputConfig->AimAction, ETriggerEvent::Completed, this, &ThisClass::Input_AimCompleted);
 		Input->BindAction(InputConfig->AimAction, ETriggerEvent::Canceled, this, &ThisClass::Input_AimCompleted);
 	}
+
+	// 사격 (누르고 있는 동안)
+	if (InputConfig->FireAction)
+	{
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Started, this, &ThisClass::Input_FireStarted);
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Completed, this, &ThisClass::Input_FireCompleted);
+		Input->BindAction(InputConfig->FireAction, ETriggerEvent::Canceled, this, &ThisClass::Input_FireCompleted);
+	}
+
+	// 재장전
+	if (InputConfig->ReloadAction)
+	{
+		Input->BindAction(InputConfig->ReloadAction, ETriggerEvent::Started, this, &ThisClass::Input_ReloadStarted);
+	}
 }
 
 void AHBPlayerCharacter::PawnClientRestart()
@@ -180,8 +210,9 @@ void AHBPlayerCharacter::PawnClientRestart()
 	SetActorTickEnabled(true);
 	ResetRecoil();
 
-	// 조준 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
+	// 조준·사격 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
 	SetAiming(false);
+	EndFireStance();
 
 	if (!InputConfig || !InputConfig->DefaultMappingContext)
 	{
@@ -201,15 +232,136 @@ void AHBPlayerCharacter::PawnClientRestart()
 	}
 }
 
-void AHBPlayerCharacter::OnRep_IsAiming()
+bool AHBPlayerCharacter::IsAiming() const
 {
-	// 조준 중에는 이동 방향 대신 카메라(컨트롤러) 방향을 바라본다.
-	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->bOrientRotationToMovement = !bIsAiming;		// 조준 O: 카메라 방향, 조준 X: 이동 방향
-	Movement->bUseControllerDesiredRotation = bIsAiming;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
+	// 본인 화면은 본인 입력이 기준이다. 서버에서 돌아오는 태그는 지연만큼 늦은 값일 수 있다.
+	if (IsLocallyControlled())
+	{
+		if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			return Movement->WantsToAim();
+		}
+	}
 
-	// bIsAiming 상태를 같은 머신 내에서 연결된 다른 함수 모든 곳으로 전달.
-	OnAimStateChanged.Broadcast(bIsAiming);
+	// 서버(원격 플레이어)와 다른 사람 화면은 서버가 정한 태그가 기준이다.
+	return HasStateTag(HBGameplayTags::State_Player_Aiming);
+}
+
+bool AHBPlayerCharacter::IsInFireStance() const
+{
+	// IsAiming과 같은 이유로 본인 화면은 본인 입력이 기준이다.
+	if (IsLocallyControlled())
+	{
+		if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			return Movement->WantsFireStance();
+		}
+	}
+
+	return HasStateTag(HBGameplayTags::State_Player_FireStance);
+}
+
+void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
+{
+	Super::OnStateTagChanged(Tag, bEnabled);
+
+	if (Tag == HBGameplayTags::State_Player_Aiming)
+	{
+		// 본인 클라이언트는 조준 화면을 본인 입력으로 이미 바꿨다 (SetAiming). 서버에서 온 값은 무시한다 (예전 COND_SkipOwner 역할).
+		// 예) 조준 키를 빠르게 눌렀다 떼면 서버의 "켜짐"이 뒤늦게 와도 조준이 다시 켜지지 않는다.
+		if (IsLocallyControlled() && !HasAuthority())
+		{
+			return;
+		}
+
+		ApplyAimState(bEnabled);
+	}
+	else if (Tag == HBGameplayTags::State_Player_FireStance)
+	{
+		// 조준과 같은 이유로 본인 클라이언트는 서버에서 온 값을 무시한다 (SetFireStance에서 이미 바꿨다).
+		if (IsLocallyControlled() && !HasAuthority())
+		{
+			return;
+		}
+
+		UpdateFacingMode();
+	}
+	else if (Tag == HBGameplayTags::State_Player_Reloading)
+	{
+		// 재장전은 본인 화면도 서버 값을 따른다. 재장전을 시작할 수 있는지는 서버가 정하기 때문이다.
+		HandleReloadingChanged(bEnabled);
+	}
+}
+
+void AHBPlayerCharacter::ApplyAimState(bool bAiming)
+{
+	UpdateFacingMode();
+
+	// 조준 상태를 같은 머신 내에서 연결된 다른 함수 모든 곳으로 전달.
+	OnAimStateChanged.Broadcast(bAiming);
+}
+
+void AHBPlayerCharacter::UpdateFacingMode()
+{
+	// 조준 중이거나 사격 자세면 이동 방향 대신 카메라(컨트롤러) 방향을 바라본다.
+	// 두 상태를 함께 봐야 한다. 예) 조준을 풀어도 사격 중이면 계속 카메라 방향을 본다.
+	const bool bFaceCamera = IsAiming() || IsInFireStance();
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = !bFaceCamera;		// O: 카메라 방향, X: 이동 방향
+	Movement->bUseControllerDesiredRotation = bFaceCamera;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
+}
+
+bool AHBPlayerCharacter::CanAim() const
+{
+	// 재장전 중에는 조준할 수 없다 (기준: 재장전하면 조준 해제).
+	// 다운 등 다른 조건은 해당 작업 때 여기에 추가한다.
+	if (IsReloading() && !CanAimWhileReloading())
+	{
+		return false;
+	}
+	return true;
+}
+
+bool AHBPlayerCharacter::CanAimWhileReloading() const
+{
+	return false;
+}
+
+bool AHBPlayerCharacter::IsReloading() const
+{
+	return HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
+void AHBPlayerCharacter::HandleReloadingChanged(bool bReloading)
+{
+	// 재장전이 실제로 시작되면 조준을 푼다. 탄창이 가득 차 재장전이 시작되지 않으면 태그가 켜지지 않으므로 조준이 유지된다.
+	// 조준은 본인 입력이 기준이라 본인 화면에서만 푼다. 서버와 다른 사람 화면에는 이동 플래그와 태그로 전달된다.
+	// 재장전이 끝났을 때 조준 키를 계속 누르고 있어도 다시 조준하지 않는다. 키를 다시 눌러야 한다.
+	if (bReloading && IsLocallyControlled() && !CanAimWhileReloading())
+	{
+		SetAiming(false);
+	}
+
+	// 태그가 모든 화면에 복제되므로 동작도 각 화면에서 재생한다.
+	// StopAnimMontage에 nullptr을 넘기면 다른 몽타주까지 멈추므로 먼저 확인한다.
+	if (!ReloadMontage)
+	{
+		return;
+	}
+	if (bReloading)
+	{
+		PlayAnimMontage(ReloadMontage);
+	}
+	else
+	{
+		StopAnimMontage(ReloadMontage);
+	}
+}
+
+IHBWeaponHandler* AHBPlayerCharacter::GetWeaponHandler() const
+{
+	return Cast<IHBWeaponHandler>(FindComponentByInterface(UHBWeaponHandler::StaticClass()));
 }
 
 void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
@@ -219,11 +371,13 @@ void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 		return;
 	}
 
+	const bool bAiming = IsAiming();
+
 	// SpringArm, SocketOffset, FOV, 보간 속도
 	// ADS: 조준 O, Hip: 조준 X
-	const float TargetArmLength = bIsAiming ? PlayerStats->ADSArmLength : PlayerStats->HipArmLength;
-	const FVector TargetOffset = bIsAiming ? PlayerStats->ADSSocketOffset : PlayerStats->HipSocketOffset;
-	const float TargetFOV = bIsAiming ? PlayerStats->ADSFOV : PlayerStats->HipFOV;
+	const float TargetArmLength = bAiming ? PlayerStats->ADSArmLength : PlayerStats->HipArmLength;
+	const FVector TargetOffset = bAiming ? PlayerStats->ADSSocketOffset : PlayerStats->HipSocketOffset;
+	const float TargetFOV = bAiming ? PlayerStats->ADSFOV : PlayerStats->HipFOV;
 	const float InterpSpeed = PlayerStats->CameraInterpSpeed;
 
 	SpringArm->TargetArmLength = FMath::FInterpTo(SpringArm->TargetArmLength, TargetArmLength, DeltaSeconds, InterpSpeed);
@@ -239,7 +393,7 @@ void AHBPlayerCharacter::UpdateCamera(float DeltaSeconds)
 
 		const FString Msg = FString::Printf(TEXT("[Camera][%s] Aim=%d Arm=%.1f/%.1f Offset=%s/%s FOV=%.1f/%.1f"),
 			NetLabel,
-			bIsAiming,
+			bAiming,
 			SpringArm->TargetArmLength, TargetArmLength,
 			*SpringArm->SocketOffset.ToCompactString(), *TargetOffset.ToCompactString(),
 			FollowCamera->FieldOfView, TargetFOV);
@@ -422,28 +576,57 @@ void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 	// 본인 화면에서만 이동 컴포넌트에 알린다. 이 값이 이동 플래그로 서버에 간다.
 	if (IsLocallyControlled())
 	{
+		const bool bWasAiming = IsAiming();
+
 		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
 		{
 			Movement->SetWantsToAim(bNewIsAiming);
 		}
+
+		// 원격 클라이언트의 본인 화면: 태그는 서버가 정하고 복제해 준다. 화면(몸 방향, 카메라)만 입력대로 바로 바꾼다.
+		// 태그를 여기서 바꾸지 않는 이유: 서버의 늦은 값으로 태그가 남아 있으면 SetStateTag가 "이미 같은 값"으로 보고 넘어가 화면이 안 바뀔 수 있다.
+		if (!HasAuthority())
+		{
+			if (bWasAiming != bNewIsAiming)
+			{
+				ApplyAimState(bNewIsAiming);
+			}
+			return;
+		}
 	}
 
-	// 상태가 같으면 굳이 전환할 이유가 없음
-	// 조준하고 있는데 조준하고 싶다..?
-	if (bIsAiming == bNewIsAiming)
+	// 서버 (리슨 서버 호스트 포함): 태그를 바꾸면 OnStateTagChanged → ApplyAimState가 불리고, 다른 클라이언트에 복제된다.
+	// 서버에 따로 RPC를 보내지 않는다. 클라이언트의 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
+	// 서버의 UpdateFromCompressedFlags가 이 함수를 부른다.
+	SetStateTag(HBGameplayTags::State_Player_Aiming, bNewIsAiming);
+}
+
+void AHBPlayerCharacter::SetFireStance(bool bNewInFireStance)
+{
+	// 흐름은 SetAiming과 같다. 자세한 이유는 SetAiming의 주석을 본다.
+	if (IsLocallyControlled())
 	{
-		return;
+		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			Movement->SetWantsFireStance(bNewInFireStance);
+		}
+
+		// 원격 클라이언트의 본인 화면: 태그는 서버가 정한다. 몸 방향만 바로 바꾼다.
+		if (!HasAuthority())
+		{
+			UpdateFacingMode();
+			return;
+		}
 	}
 
-	// 만약 이 코드가 서버에서 실행되면 엔진이 다른 클라이언트에게 복제해줌.
-	// 그러나, 클라이언트가 이 코드를 실행하면 해당 클라이언트만 변수 값이 바뀜.
-	bIsAiming = bNewIsAiming;
+	// 서버: 태그를 바꾸면 OnStateTagChanged → UpdateFacingMode가 불리고, 다른 클라이언트에 복제된다.
+	SetStateTag(HBGameplayTags::State_Player_FireStance, bNewInFireStance);
+}
 
-	// 조준 상태가 바뀌었으니, 조준 상태에 맞는 동작을 수행한다.
-	OnRep_IsAiming();
-
-	// 서버에 따로 RPC를 보내지 않는다. 위에서 넣은 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
-	// 서버의 UpdateFromCompressedFlags가 이 함수를 불러 bIsAiming을 바꾼다. 그 값이 다른 클라이언트에 복제된다.
+void AHBPlayerCharacter::EndFireStance()
+{
+	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
+	SetFireStance(false);
 }
 
 void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
@@ -482,10 +665,54 @@ void AHBPlayerCharacter::Input_JumpCompleted()
 
 void AHBPlayerCharacter::Input_AimStarted()
 {
+	if (!CanAim())
+	{
+		return;
+	}
 	SetAiming(true);
 }
 
 void AHBPlayerCharacter::Input_AimCompleted()
 {
 	SetAiming(false);
+}
+
+void AHBPlayerCharacter::Input_FireStarted()
+{
+	// 유지 시간 안에 다시 쏘면 사격 자세를 이어 간다.
+	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
+	SetFireStance(true);
+
+	// 무기가 없으면 자세만 바뀐다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->StartFire();
+	}
+}
+
+void AHBPlayerCharacter::Input_FireCompleted()
+{
+	// 발사는 바로 멈추고, 자세만 아래에서 잠시 유지한다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->StopFire();
+	}
+
+	// 한 발씩 끊어 쏠 때 몸이 계속 돌아가지 않게, 키를 떼도 잠시 사격 자세를 유지한다.
+	const float HoldTime = PlayerStats ? PlayerStats->FireStanceHoldTime : 0.0f;
+	if (HoldTime <= 0.0f)
+	{
+		EndFireStance();
+		return;
+	}
+	GetWorldTimerManager().SetTimer(FireStanceTimerHandle, this, &ThisClass::EndFireStance, HoldTime, false);
+}
+
+void AHBPlayerCharacter::Input_ReloadStarted()
+{
+	// 요청만 보낸다. 재장전이 시작되면 서버가 재장전 태그를 켜고, 조준 해제와 동작은 HandleReloadingChanged가 한다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->Reload();
+	}
 }
