@@ -5,10 +5,12 @@
 #include "CollisionQueryParams.h"
 #include "Combat/HBWeaponActor.h"      // AHBWeaponActor
 #include "Combat/HBWeaponDataAsset.h"  // UHBWeaponDataAsset
+#include "Components/SkeletalMeshComponent.h"
 #include "Core/HBCharacterBase.h"      // 상태 태그(HasStateTag)
 #include "DrawDebugHelpers.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "Interfaces/HBAimProvider.h"  // AddRecoil
@@ -17,7 +19,7 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "TimerManager.h"
 #include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType, HBCollision
-#include "Types/HBGameplayTags.h"      // State.Player.Reloading
+#include "Types/HBGameplayTags.h"      // State.Player.Reloading, State.Player.Downed
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBWeapon, Log, All);
 
@@ -124,8 +126,36 @@ void UHBWeaponComponent::SetEquippedWeapon(AHBWeaponActor* InWeaponActor)
 	// 무기를 바꾸면 이전 무기의 연사를 멈춘다.
 	StopAutomaticFire();
 
+	// 이전 무기는 숨긴다. 숨김 상태는 클라이언트로 복제된다.
+	if (IsValid(EquippedWeapon) && EquippedWeapon != InWeaponActor)
+	{
+		EquippedWeapon->SetActorHiddenInGame(true);
+	}
+
 	// 서버에서 장착 무기를 바꾼다. 클라이언트는 복제로 받는다.
 	EquippedWeapon = InWeaponActor;
+
+	if (IsValid(EquippedWeapon))
+	{
+		EquippedWeapon->SetActorHiddenInGame(false);
+		AttachEquippedWeapon();
+	}
+}
+
+void UHBWeaponComponent::AttachEquippedWeapon()
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	USkeletalMeshComponent* CharacterMesh = Character ? Character->GetMesh() : nullptr;
+
+	// 소켓이 없는데 붙이면 무기가 메시 원점(발밑)에 붙으므로 경고만 남기고 붙이지 않는다.
+	if (!IsValid(CharacterMesh) || !CharacterMesh->DoesSocketExist(WeaponSocketName))
+	{
+		UE_LOG(LogHBWeapon, Warning, TEXT("AttachEquippedWeapon: Socket '%s' was not found on %s."), *WeaponSocketName.ToString(), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	EquippedWeapon->AttachToComponent(CharacterMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, WeaponSocketName);
+	UE_LOG(LogHBWeapon, Verbose, TEXT("AttachEquippedWeapon: %s attached to '%s' on %s."), *EquippedWeapon->GetName(), *WeaponSocketName.ToString(), *Character->GetName());
 }
 
 AHBWeaponActor* UHBWeaponComponent::GetEquippedWeapon() const
@@ -159,6 +189,12 @@ bool UHBWeaponComponent::IsReloading() const
 {
 	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
 	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
+bool UHBWeaponComponent::IsOwnerDowned() const
+{
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Downed);
 }
 
 void UHBWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -216,6 +252,12 @@ void UHBWeaponComponent::ClientApplyRecoil_Implementation(float Pitch, float Yaw
 
 void UHBWeaponComponent::ScheduleNextAutomaticShot()
 {
+	// 다운되면 연사를 끝낸다. 부활한 뒤에는 발사 버튼을 다시 눌러야 쏜다.
+	if (IsOwnerDowned())
+	{
+		return;
+	}
+
 	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
 	UWorld* World = GetWorld();
 	if (!IsValid(WeaponData) || World == nullptr || !WeaponData->bIsAutomatic)
@@ -275,6 +317,12 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	AActor* Owner = GetOwner();
 	if (!IsValid(Owner) || !Owner->HasAuthority())
 	{
+		return;
+	}
+
+	if (IsOwnerDowned())
+	{
+		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: %s is downed."), *Owner->GetName());
 		return;
 	}
 
