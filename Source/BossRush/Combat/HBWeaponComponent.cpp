@@ -41,6 +41,9 @@ namespace HBWeaponComponentPrivate
 	// 벽 두께보다 충분히 작아야 벽 너머를 맞히지 않는다.
 	constexpr float AimPointTraceExtension = 2.0f;
 
+	// 재장전 중 취소와 완료를 확인하는 간격(초).
+	constexpr float ReloadCheckInterval = 0.1f;
+
 	
 	// 피격 결과로 피격 부위를 판정한다. 우선순위: WeakPoint > Head > Limb > Body.
 	//대소문자를 구분하지 않는다.
@@ -123,8 +126,9 @@ void UHBWeaponComponent::SetEquippedWeapon(AHBWeaponActor* InWeaponActor)
 		return;
 	}
 
-	// 무기를 바꾸면 이전 무기의 연사를 멈춘다.
+	// 무기를 바꾸면 이전 무기의 연사와 재장전을 멈춘다.
 	StopAutomaticFire();
+	StopReload();
 
 	// 이전 무기는 숨긴다. 숨김 상태는 클라이언트로 복제된다.
 	if (IsValid(EquippedWeapon) && EquippedWeapon != InWeaponActor)
@@ -140,6 +144,39 @@ void UHBWeaponComponent::SetEquippedWeapon(AHBWeaponActor* InWeaponActor)
 		EquippedWeapon->SetActorHiddenInGame(false);
 		AttachEquippedWeapon();
 	}
+
+	ObserveEquippedWeaponAmmo();
+}
+
+void UHBWeaponComponent::OnRep_EquippedWeapon()
+{
+	ObserveEquippedWeaponAmmo();
+}
+
+void UHBWeaponComponent::ObserveEquippedWeaponAmmo()
+{
+	if (AHBWeaponActor* PreviousWeapon = ObservedWeapon.Get())
+	{
+		PreviousWeapon->OnAmmoChanged.RemoveAll(this);
+	}
+
+	ObservedWeapon = EquippedWeapon;
+
+	if (IsValid(EquippedWeapon))
+	{
+		EquippedWeapon->OnAmmoChanged.AddUObject(this, &UHBWeaponComponent::HandleWeaponAmmoChanged);
+	}
+
+	// 무기를 바꾼 순간의 탄약도 알린다.
+	HandleWeaponAmmoChanged();
+}
+
+void UHBWeaponComponent::HandleWeaponAmmoChanged()
+{
+	const bool bHasWeapon = IsValid(EquippedWeapon);
+	OnAmmoChanged.Broadcast(
+		bHasWeapon ? EquippedWeapon->GetCurrentAmmo() : 0,
+		bHasWeapon ? EquippedWeapon->GetReserveAmmo() : 0);
 }
 
 void UHBWeaponComponent::AttachEquippedWeapon()
@@ -182,7 +219,73 @@ void UHBWeaponComponent::StopFire()
 
 void UHBWeaponComponent::Reload()
 {
-	// TODO: 서버에서 State.Player.Reloading 태그를 켜고, 재장전이 끝나거나 취소되면 끈다.
+	ServerReload();
+}
+
+void UHBWeaponComponent::ServerReload_Implementation()
+{
+	AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
+	UWorld* World = GetWorld();
+	if (!IsValid(Character) || !IsValid(WeaponData) || World == nullptr)
+	{
+		return;
+	}
+
+	if (IsReloading() || IsOwnerDowned() || !EquippedWeapon->CanReload())
+	{
+		return;
+	}
+
+	StopAutomaticFire();
+
+	const float ReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	ReloadEndTime = World->GetTimeSeconds() + ReloadTime;
+
+	Character->SetStateTag(HBGameplayTags::State_Player_Reloading, true);
+	World->GetTimerManager().SetTimer(
+		ReloadTimerHandle,
+		this,
+		&UHBWeaponComponent::UpdateReload,
+		HBWeaponComponentPrivate::ReloadCheckInterval,
+		true);
+
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.1f s)."), *EquippedWeapon->GetName(), ReloadTime);
+}
+
+void UHBWeaponComponent::UpdateReload()
+{
+	if (IsOwnerDowned() || !IsValid(EquippedWeapon))
+	{
+		StopReload();
+		UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: canceled."));
+		return;
+	}
+
+	if (GetWorld()->GetTimeSeconds() < ReloadEndTime)
+	{
+		return;
+	}
+
+	StopReload();
+	EquippedWeapon->RefillMagazine();
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: finished. Ammo %d / %d."), EquippedWeapon->GetCurrentAmmo(), EquippedWeapon->GetReserveAmmo());
+}
+
+void UHBWeaponComponent::StopReload()
+{
+	UWorld* World = GetWorld();
+	if (World == nullptr || !World->GetTimerManager().IsTimerActive(ReloadTimerHandle))
+	{
+		return;
+	}
+
+	World->GetTimerManager().ClearTimer(ReloadTimerHandle);
+
+	if (AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner()))
+	{
+		Character->SetStateTag(HBGameplayTags::State_Player_Reloading, false);
+	}
 }
 
 bool UHBWeaponComponent::IsReloading() const
@@ -200,6 +303,11 @@ bool UHBWeaponComponent::IsOwnerDowned() const
 void UHBWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopAutomaticFire();
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ReloadTimerHandle);
+	}
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -252,8 +360,8 @@ void UHBWeaponComponent::ClientApplyRecoil_Implementation(float Pitch, float Yaw
 
 void UHBWeaponComponent::ScheduleNextAutomaticShot()
 {
-	// 다운되면 연사를 끝낸다. 부활한 뒤에는 발사 버튼을 다시 눌러야 쏜다.
-	if (IsOwnerDowned())
+	// 다운되거나 재장전 중이거나 탄창이 비면 연사를 끝낸다. 다시 쏘려면 발사 버튼을 다시 눌러야 한다.
+	if (IsOwnerDowned() || IsReloading() || (IsValid(EquippedWeapon) && EquippedWeapon->GetCurrentAmmo() <= 0))
 	{
 		return;
 	}
@@ -332,6 +440,12 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		return;
 	}
 
+	if (IsReloading() || EquippedWeapon->GetCurrentAmmo() <= 0)
+	{
+		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: %s is reloading or out of ammo."), *EquippedWeapon->GetName());
+		return;
+	}
+
 	const UHBWeaponDataAsset* WeaponData = EquippedWeapon->WeaponDataAsset;
 	if (!IsValid(WeaponData))
 	{
@@ -389,6 +503,9 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	// 연사 타이머는 프레임 단위로 실행되어 조금씩 늦는다. 한 프레임 이내로 늦었으면 원래 예정 시간을 기준으로 삼아 연사 속도가 느려지지 않게 한다.
 	const bool bFiredOnSchedule = CurrentTime - NextAllowedFireTime <= World->GetDeltaSeconds();
 	NextAllowedFireTime = (bFiredOnSchedule ? NextAllowedFireTime : CurrentTime) + FireInterval;
+
+	// 빗맞거나 총구가 막혀도 한 발을 쓴다.
+	EquippedWeapon->ConsumeAmmo();
 
 	// 발사가 확정됐으므로 모든 머신에 알린다. 사격 애니메이션은 이 알림을 받아 재생한다.
 	MulticastWeaponFired();

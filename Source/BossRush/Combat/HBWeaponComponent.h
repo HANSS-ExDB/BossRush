@@ -16,6 +16,9 @@ struct FCollisionQueryParams;
 /** 한 발을 쐈을 때 모든 머신에서 불린다. 사격 애니메이션, 사운드 같은 연출에 쓴다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHBOnWeaponFired);
 
+/** 장착 무기의 탄약이 바뀌었을 때 모든 머신에서 불린다. HUD 표시에 쓴다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FHBOnAmmoChanged, int32, CurrentAmmo, int32, ReserveAmmo);
+
 /**
  * 장착한 무기의 사격을 처리하는 컴포넌트.
  * - 무기 수치는 장착한 AHBWeaponActor의 UHBWeaponDataAsset에서 읽는다.
@@ -24,7 +27,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHBOnWeaponFired);
  * - 부위 배율은 적용하지 않는다. 피격 부위만 판정해 전달하고, 배율은 대상 HealthComponent가 처리한다.
  * - 서버는 DataAsset의 FireRate(RPM)로 최소 발사 간격을 검사한다.
  *
- * 현재 범위: 단발과 연사, 반동 값 계산과 전달. 탄약, 재장전, 탄퍼짐, 펠릿은 포함하지 않는다.
+ * 현재 범위: 단발과 연사, 탄약, 재장전, 반동 값 계산과 전달. 탄퍼짐, 펠릿은 포함하지 않는다.
  * 반동으로 카메라를 움직이고 되돌리는 것은 Player가 맡는다.
  */
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
@@ -61,7 +64,10 @@ public:
 	/** IHBWeaponHandler. 연사를 멈춘다. 단발 무기에서는 아무 영향이 없다. */
 	virtual void StopFire() override;
 
-	/** IHBWeaponHandler. 재장전은 아직 구현하지 않았다. 현재는 아무 동작도 하지 않는다. */
+	/**
+	 * IHBWeaponHandler. 재장전을 요청한다. 탄창이 가득 찼거나 예비 탄약이 없으면 시작하지 않는다.
+	 * 재장전하는 동안 서버가 State.Player.Reloading 태그를 켜 둔다. 재장전 동작은 Player가 태그를 보고 재생한다.
+	 */
 	virtual void Reload() override;
 
 	/** IHBWeaponHandler. 소유 캐릭터의 State.Player.Reloading 태그를 읽는다. 별도 bool로 저장하지 않는다. */
@@ -73,6 +79,10 @@ public:
 	 */
 	UPROPERTY(BlueprintAssignable, Category = "Weapon")
 	FHBOnWeaponFired OnWeaponFired;
+
+	/** 장착 무기의 탄약이 바뀌거나 무기를 바꿨을 때 불린다. 장착한 무기가 없으면 0, 0을 보낸다. */
+	UPROPERTY(BlueprintAssignable, Category = "Weapon")
+	FHBOnAmmoChanged OnAmmoChanged;
 
 protected:
 	/** 컴포넌트가 사라질 때 연사 타이머를 정리한다. */
@@ -97,14 +107,20 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerStopFire();
 
+	UFUNCTION(Server, Reliable)
+	void ServerReload();
+
 	// 서버가 계산한 반동을 쏜 플레이어의 화면에만 전달한다. 단위는 도이며 Pitch 양수는 위, Yaw 양수는 오른쪽이다.
 	// 화면 연출용이라 한 번 유실되어도 문제가 없으므로 Unreliable로 보낸다.
 	UFUNCTION(Client, Unreliable)
 	void ClientApplyRecoil(float Pitch, float Yaw, float RecoverySpeed);
 
 	// 현재 장착한 무기. 서버에서 설정하고 클라이언트로 복제한다.
-	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
+	UPROPERTY(ReplicatedUsing = OnRep_EquippedWeapon, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
 	TObjectPtr<AHBWeaponActor> EquippedWeapon;
+
+	UFUNCTION()
+	void OnRep_EquippedWeapon();
 
 	// 무기를 붙일 캐릭터 메시의 소켓 이름. 소켓은 Player 파트의 스켈레톤에 있다.
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
@@ -153,6 +169,18 @@ private:
 	// 소유 캐릭터가 다운 상태인지 확인한다. 다운된 동안에는 쏠 수 없다.
 	bool IsOwnerDowned() const;
 
+	// 서버 전용. 재장전을 확인하는 타이머가 부른다. 다운되면 취소하고, 시간이 다 되면 탄창을 채운다.
+	void UpdateReload();
+
+	// 서버 전용. 재장전을 끝내고 태그를 끈다. 탄약은 건드리지 않는다.
+	void StopReload();
+
+	// 장착 무기의 탄약 변화를 받도록 연결한다. 이전 무기의 연결은 끊는다.
+	void ObserveEquippedWeaponAmmo();
+
+	// 현재 탄약을 OnAmmoChanged로 알린다.
+	void HandleWeaponAmmoChanged();
+
 	// Owner에서 컨트롤러를 안전하게 가져온다.
 	AController* GetOwnerController() const;
 
@@ -164,4 +192,11 @@ private:
 
 	// 연사의 다음 발사를 예약하는 타이머. 서버에서만 사용한다.
 	FTimerHandle AutomaticFireTimerHandle;
+
+	// 재장전을 확인하는 타이머와 재장전이 끝나는 월드 시간(초). 서버에서만 사용한다.
+	FTimerHandle ReloadTimerHandle;
+	double ReloadEndTime = 0.0;
+
+	// 탄약 변화를 받고 있는 무기
+	TWeakObjectPtr<AHBWeaponActor> ObservedWeapon;
 };

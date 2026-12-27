@@ -2,6 +2,7 @@
 
 #include "Combat/HBWeaponDataAsset.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Net/UnrealNetwork.h"
 
 AHBWeaponActor::AHBWeaponActor()
 {
@@ -20,6 +21,14 @@ AHBWeaponActor::AHBWeaponActor()
 
 	// 무기 자체는 현재 충돌 판정에 사용하지 않는다.
 	WeaponMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void AHBWeaponActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AHBWeaponActor, CurrentAmmo);
+	DOREPLIFETIME(AHBWeaponActor, ReserveAmmo);
 }
 
 void AHBWeaponActor::OnConstruction(const FTransform& Transform)
@@ -43,6 +52,48 @@ void AHBWeaponActor::BeginPlay()
 
 	// 플레이 시작 시 설정을 적용하고 테스트 로그를 출력한다.
 	ApplyWeaponData();
+
+	// 탄약은 서버가 가득 찬 탄창으로 시작시킨다. 클라이언트는 복제로 받는다.
+	if (HasAuthority() && WeaponDataAsset)
+	{
+		CurrentAmmo = WeaponDataAsset->MagazineSize;
+		ReserveAmmo = WeaponDataAsset->ReserveAmmo;
+		OnAmmoChanged.Broadcast();
+	}
+}
+
+bool AHBWeaponActor::CanReload() const
+{
+	return WeaponDataAsset && CurrentAmmo < WeaponDataAsset->MagazineSize && ReserveAmmo > 0;
+}
+
+void AHBWeaponActor::ConsumeAmmo()
+{
+	if (!HasAuthority() || CurrentAmmo <= 0)
+	{
+		return;
+	}
+
+	--CurrentAmmo;
+	OnAmmoChanged.Broadcast();
+}
+
+void AHBWeaponActor::RefillMagazine()
+{
+	if (!HasAuthority() || !CanReload())
+	{
+		return;
+	}
+
+	const int32 RefillAmount = FMath::Min(WeaponDataAsset->MagazineSize - CurrentAmmo, ReserveAmmo);
+	CurrentAmmo += RefillAmount;
+	ReserveAmmo -= RefillAmount;
+	OnAmmoChanged.Broadcast();
+}
+
+void AHBWeaponActor::OnRep_Ammo()
+{
+	OnAmmoChanged.Broadcast();
 }
 
 void AHBWeaponActor::ApplyWeaponData()
