@@ -41,6 +41,7 @@ public:
 	
 	 // 장착 무기를 설정한다. 서버에서만 설정되며, 값은 클라이언트로 복제된다.
 	 // nullptr을 넣으면 장착 해제로 처리한다.
+	 // 새 무기는 캐릭터 손 소켓에 붙이고, 이전 무기는 숨긴다.
 	UFUNCTION(BlueprintCallable, Category = "Weapon")
 	void SetEquippedWeapon(AHBWeaponActor* InWeaponActor);
 
@@ -105,6 +106,10 @@ protected:
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Weapon")
 	TObjectPtr<AHBWeaponActor> EquippedWeapon;
 
+	// 무기를 붙일 캐릭터 메시의 소켓 이름. 소켓은 Player 파트의 스켈레톤에 있다.
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
+	FName WeaponSocketName = TEXT("WeaponSocket_R");
+
 	// true이면 서버 트레이스를 디버그 라인으로 표시한다. 테스트용. 
 	UPROPERTY(EditAnywhere, Category = "Weapon|Debug")
 	bool bDrawDebugTraces = false;
@@ -141,6 +146,12 @@ private:
 
 	// Owner와 장착 무기를 무시하고 피지컬 머티리얼을 반환하는 트레이스 설정을 만든다.
 	void BuildWeaponTraceParams(FCollisionQueryParams& OutParams) const;
+
+	// 서버 전용. 장착 무기를 소유 캐릭터의 손 소켓에 붙인다. 붙은 상태는 엔진이 클라이언트로 복제한다.
+	void AttachEquippedWeapon();
+
+	// 소유 캐릭터가 다운 상태인지 확인한다. 다운된 동안에는 쏠 수 없다.
+	bool IsOwnerDowned() const;
 
 	// Owner에서 컨트롤러를 안전하게 가져온다.
 	AController* GetOwnerController() const;
