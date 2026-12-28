@@ -67,4 +67,8 @@ public:
 	// 화면 중앙 조준점(Crosshair) 계산 거리 (cm) -> 총알 사거리
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim", meta = (ClampMin = "0.0"))
 	float CrosshairTraceDistance = 10000.0f;
+
+	// 사격 키를 뗀 뒤 몸이 카메라 방향을 계속 보는 시간 (초)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim", meta = (ClampMin = "0.0"))
+	float FireStanceHoldTime = 0.5f;
 };
