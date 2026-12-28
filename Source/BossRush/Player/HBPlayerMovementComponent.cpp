@@ -5,6 +5,7 @@
 
 #include "GameFramework/Character.h"
 #include "Player/HBPlayerCharacter.h"
+#include "Types/HBGameplayTags.h"
 
 #pragma region UHBPlayerMovementComponent
 
@@ -12,8 +13,25 @@ float UHBPlayerMovementComponent::GetMaxSpeed() const
 {
 	const float MaxSpeed = Super::GetMaxSpeed();
 
+	// 다운 중에는 기어간다. 맞고 날아가는 중에는 속도를 바꾸지 않는다.
+	if (IsDowned() && IsMovingOnGround())
+	{
+		return FMath::Min(MaxSpeed, DownedCrawlSpeed);
+	}
+
 	// 공중에서는 속도를 줄이지 않는다. 점프 중 조준했을 때 갑자기 느려지지 않게 한다.
 	return (bWantsToAim && IsMovingOnGround() ? MaxSpeed * AimSpeedMultiplier : MaxSpeed);
+}
+
+bool UHBPlayerMovementComponent::CanAttemptJump() const
+{
+	return !IsDowned() && Super::CanAttemptJump();
+}
+
+bool UHBPlayerMovementComponent::IsDowned() const
+{
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(CharacterOwner);
+	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Downed);
 }
 
 void UHBPlayerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
