@@ -11,6 +11,23 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Interfaces/HBInteractable.h"
+#include "TimerManager.h"
+#include "UnrealEngine.h"
+
+namespace
+{
+	/** 한 번에 여러 부위가 맞았을 때 보여 줄 순서 (클수록 우선) */
+	int32 GetHitZonePriority(EHBHitZone HitZone)
+	{
+		switch (HitZone)
+		{
+		case EHBHitZone::WeakPoint: return 3;
+		case EHBHitZone::Head: return 2;
+		case EHBHitZone::Body: return 1;
+		default: return 0;
+		}
+	}
+}
 
 void AHBPlayerController::SetReady(bool bNewIsReady)
 {
@@ -25,6 +42,44 @@ void AHBPlayerController::RequestInteract(AActor* Target)
 void AHBPlayerController::RequestStopInteract()
 {
 	Server_StopInteract();
+}
+
+// ---- 명중 알림 ----
+
+void AHBPlayerController::NotifyDamageDealt(EHBHitZone HitZone, bool bIsKill)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (!bHitConfirmPending)
+	{
+		bHitConfirmPending = true;
+		PendingHitZone = HitZone;
+		bPendingKill = bIsKill;
+		GetWorldTimerManager().SetTimerForNextTick(this, &AHBPlayerController::FlushHitConfirm);
+		return;
+	}
+
+	if (GetHitZonePriority(HitZone) > GetHitZonePriority(PendingHitZone))
+	{
+		PendingHitZone = HitZone;
+	}
+	bPendingKill |= bIsKill;
+}
+
+void AHBPlayerController::FlushHitConfirm()
+{
+	bHitConfirmPending = false;
+	Client_HitConfirmed(PendingHitZone, bPendingKill);
+}
+
+void AHBPlayerController::Client_HitConfirmed_Implementation(EHBHitZone HitZone, bool bIsKill)
+{
+	UE_LOG(LogHBRush, Verbose, TEXT("[%s] 명중 알림: %s%s"), *GetDebugStringForWorld(GetWorld()),
+		*UEnum::GetValueAsString(HitZone), bIsKill ? TEXT(", 처치") : TEXT(""));
+	OnHitConfirmed.Broadcast(HitZone, bIsKill);
 }
 
 void AHBPlayerController::Server_SetReady_Implementation(bool bNewIsReady)

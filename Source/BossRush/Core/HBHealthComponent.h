@@ -21,7 +21,7 @@ public:
 
 	/**
 	 * 서버 전용. 주인 액터의 IHBDamageable::ApplyDamage가 부른다.
-	 * 부위 배율 적용, 체력 차감, 0이면 OnHealthDepleted 방송.
+	 * 부위 배율 적용, 체력 차감, 플레이어가 준 피해면 명중 알림, 0이면 OnHealthDepleted 방송.
 	 */
 	void ApplyDamage(const FHBDamageInfo& DamageInfo);
 

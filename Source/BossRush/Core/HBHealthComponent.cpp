@@ -3,8 +3,10 @@
 #include "Combat/HBHitZoneMultiplierRow.h"
 #include "Core/HBGameMode.h"
 #include "Core/HBGameRulesDataAsset.h"
+#include "Core/HBPlayerController.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
 #include "UnrealEngine.h"
 
@@ -35,6 +37,13 @@ void UHBHealthComponent::ApplyDamage(const FHBDamageInfo& DamageInfo)
 
 	UE_LOG(LogHBRush, Verbose, TEXT("피해: %s %.1f (%s) → HP %.1f / %.1f"),
 		*GetNameSafe(GetOwner()), Damage, *UEnum::GetValueAsString(DamageInfo.HitZone), CurrentHP, MaxHP);
+
+	// 플레이어가 준 피해면 쏜 사람에게 알린다 (히트마커). 최종 부위는 여기서 확정된다.
+	// 보스 약점 부위처럼 캐릭터가 아닌 액터는 체력이 0이 돼도 처치가 아니라 파괴다.
+	if (AHBPlayerController* Attacker = Cast<AHBPlayerController>(DamageInfo.InstigatorController))
+	{
+		Attacker->NotifyDamageDealt(DamageInfo.HitZone, CurrentHP <= 0.0f && GetOwner()->IsA<APawn>());
+	}
 
 	if (CurrentHP <= 0.0f)
 	{
