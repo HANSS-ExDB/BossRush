@@ -9,6 +9,9 @@ class AController;
 /** 프로젝트 공용 충돌 채널. DefaultEngine.ini에서 추가한 채널에 코드용 이름을 붙인다. */
 namespace HBCollision
 {
+	/** "Enemy" 오브젝트 채널 (ECC_GameTraceChannel1). 보스·잡몹의 캡슐과 메시가 쓴다. */
+	inline constexpr ECollisionChannel Enemy = ECC_GameTraceChannel1;
+
 	/** "WeaponTrace" 트레이스 채널 (ECC_GameTraceChannel2). 사격·조준점 트레이스는 모두 이 이름을 쓴다. */
 	inline constexpr ECollisionChannel WeaponTrace = ECC_GameTraceChannel2;
 }

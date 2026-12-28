@@ -1,5 +1,6 @@
 #include "Core/HBGameState.h"
 #include "BossRush.h"
+#include "Boss/HBBossCharacter.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "UnrealEngine.h"
@@ -13,6 +14,23 @@ void AHBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(AHBGameState, PhaseEndServerTime);
 	DOREPLIFETIME(AHBGameState, RushId);
 	DOREPLIFETIME(AHBGameState, bRushCleared);
+	DOREPLIFETIME(AHBGameState, CurrentBoss);
+}
+
+void AHBGameState::SetCurrentBoss(AHBBossCharacter* NewBoss)
+{
+	if (!HasAuthority() || CurrentBoss == NewBoss)
+	{
+		return;
+	}
+	CurrentBoss = NewBoss;
+	OnRep_CurrentBoss();
+}
+
+void AHBGameState::OnRep_CurrentBoss()
+{
+	UE_LOG(LogHBRush, Log, TEXT("[%s] 현재 보스 → %s"), *GetDebugStringForWorld(GetWorld()), *GetNameSafe(CurrentBoss));
+	OnCurrentBossChanged.Broadcast(CurrentBoss);
 }
 
 void AHBGameState::SetRushPhase(EHBRushPhase NewPhase, float NewPhaseEndServerTime)
