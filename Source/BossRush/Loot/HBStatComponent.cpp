@@ -133,7 +133,7 @@ void UHBStatComponent::ApplyItemModifiers(
 	}
 
 	// 모드에 등록된 모든 능력치 수정치를 순회한다.
-	for (const FHBStatModifier& Modifier : ItemDefinition->Modifiers)
+	for (const FHBStatModifier& Modifier : ItemDefinition->StatModifiers)
 	{
 		// 기존 수정치 추가 함수 호출
 		AddModifier(Modifier);
@@ -143,7 +143,7 @@ void UHBStatComponent::ApplyItemModifiers(
 	UE_LOG(LogTemp, Log,
 		TEXT("Apply Mod : %s / Modifier Count : %d"),
 		*ItemDefinition->ItemId.ToString(),
-		ItemDefinition->Modifiers.Num());
+		ItemDefinition->StatModifiers.Num());
 }
 
 
@@ -172,7 +172,7 @@ void UHBStatComponent::RemoveItemModifiers(
 	int32 RemovedCount = 0;
 
 	// 모드에 등록된 모든 능력치 수정치를 순회한다.
-	for (const FHBStatModifier& Modifier : ItemDefinition->Modifiers)
+	for (const FHBStatModifier& Modifier : ItemDefinition->StatModifiers)
 	{
 		// 기존 수정치 제거 함수 호출
 		if (RemoveModifier(Modifier))

@@ -33,7 +33,7 @@ public:
 
 	// UI에 표시할 아이템 이름
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
-	FText DisplayName;
+	FText ItemName;
 
 	// 인벤토리 및 툴팁에서 사용할 아이템 설명
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
@@ -85,5 +85,5 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stat",
 		meta = (EditCondition = "ItemType == EHBItemType::Mod",
 			EditConditionHides))
-	TArray<FHBStatModifier> Modifiers;
+	TArray<FHBStatModifier> StatModifiers;
 };
