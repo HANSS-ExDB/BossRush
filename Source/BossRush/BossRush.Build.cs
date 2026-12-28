@@ -23,6 +23,8 @@ public class BossRush : ModuleRules
 			"Slate",
 			"SlateCore",
 			"AIModule",
+			// 커스텀 BT 노드(UBTTaskNode 등)가 IGameplayTaskOwnerInterface를 링크하려면 필요
+			"GameplayTasks",
 			"NavigationSystem",
 			"GameplayTags",
 			"NetCore"
