@@ -1,6 +1,11 @@
 #include "Core/HBPlayerController.h"
 #include "BossRush.h"
+#include "Boss/HBBossCharacter.h"
+#include "Boss/HBBossPatternComponent.h"
+#include "Combat/HBWeaponActor.h"
+#include "Combat/HBWeaponComponent.h"
 #include "Core/HBGameMode.h"
+#include "Core/HBHealthComponent.h"
 #include "Core/HBGameState.h"
 #include "Core/HBPlayerState.h"
 #include "Engine/World.h"
@@ -175,4 +180,88 @@ void AHBPlayerController::HBInteract()
 void AHBPlayerController::HBStopInteract()
 {
 	RequestStopInteract();
+}
+
+// ---- TEMP(Test): 3주차 보스 처치 테스트용. Combat 무기가 보스를 맞힐 수 있게 되면 지운다. ----
+
+void AHBPlayerController::HBDamageBoss(float Amount)
+{
+	if (!HasAuthority())
+	{
+		UE_LOG(LogHBBoss, Warning, TEXT("HBDamageBoss: 호스트에서만 쓸 수 있음"));
+		return;
+	}
+
+	const AHBGameState* HBGameState = GetWorld()->GetGameState<AHBGameState>();
+	AHBBossCharacter* Boss = HBGameState ? HBGameState->GetCurrentBoss() : nullptr;
+	if (!Boss)
+	{
+		for (TActorIterator<AHBBossCharacter> It(GetWorld()); It; ++It)
+		{
+			Boss = *It;
+			break;
+		}
+	}
+	if (!Boss)
+	{
+		UE_LOG(LogHBBoss, Warning, TEXT("HBDamageBoss: 보스 없음"));
+		return;
+	}
+
+	FHBDamageInfo DamageInfo;
+	DamageInfo.BaseDamage = Amount;
+	DamageInfo.DamageCauser = GetPawn();
+	DamageInfo.InstigatorController = this;
+	Boss->ApplyDamage(DamageInfo);
+
+	const UHBHealthComponent* Health = Boss->GetHealthComponent();
+	UE_LOG(LogHBBoss, Log, TEXT("HBDamageBoss: %s 피해 %.0f → HP %.0f / %.0f"),
+		*Boss->GetName(), Amount, Health ? Health->GetCurrentHP() : -1.0f, Health ? Health->GetMaxHP() : -1.0f);
+}
+
+void AHBPlayerController::HBExposeBoss(float Seconds)
+{
+	const AHBGameState* HBGameState = GetWorld()->GetGameState<AHBGameState>();
+	if (AHBBossCharacter* Boss = HBGameState ? HBGameState->GetCurrentBoss() : nullptr)
+	{
+		// 서버가 아니면 ExposeWeakPoints가 무시한다.
+		Boss->ExposeWeakPoints(Seconds);
+	}
+}
+
+void AHBPlayerController::HBBossPattern(FName PatternId)
+{
+	const AHBGameState* HBGameState = GetWorld()->GetGameState<AHBGameState>();
+	AHBBossCharacter* Boss = HBGameState ? HBGameState->GetCurrentBoss() : nullptr;
+	if (Boss && Boss->HasAuthority())
+	{
+		Boss->GetPatternComponent()->SetForcedPattern(PatternId);
+	}
+}
+
+void AHBPlayerController::HBBossTest()
+{
+	AHBGameMode* HBGameMode = GetWorld()->GetAuthGameMode<AHBGameMode>();
+	if (!HBGameMode)
+	{
+		UE_LOG(LogHBBoss, Warning, TEXT("HBBossTest: 호스트에서만 쓸 수 있음"));
+		return;
+	}
+
+	// 정식 무기 지급이 아직 없으므로, 무기 컴포넌트가 있는데 빈손이면 소총을 쥐여 준다.
+	UClass* RifleClass = LoadClass<AHBWeaponActor>(nullptr, TEXT("/Game/Combat/BP_Weapon_AR.BP_Weapon_AR_C"));
+
+	HBGameMode->StartReadyPhase();
+	for (TActorIterator<AHBPlayerController> It(GetWorld()); It; ++It)
+	{
+		APawn* PlayerPawn = It->GetPawn();
+		UHBWeaponComponent* WeaponComponent = PlayerPawn ? PlayerPawn->FindComponentByClass<UHBWeaponComponent>() : nullptr;
+		if (RifleClass && WeaponComponent && !WeaponComponent->GetEquippedWeapon())
+		{
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.Owner = PlayerPawn;
+			WeaponComponent->SetEquippedWeapon(GetWorld()->SpawnActor<AHBWeaponActor>(RifleClass, PlayerPawn->GetActorTransform(), SpawnParams));
+		}
+		It->Server_SetReady_Implementation(true);
+	}
 }

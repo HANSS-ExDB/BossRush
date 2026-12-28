@@ -5,28 +5,27 @@
 #include "CollisionQueryParams.h"
 #include "Combat/HBWeaponActor.h"      // AHBWeaponActor
 #include "Combat/HBWeaponDataAsset.h"  // UHBWeaponDataAsset
+#include "Components/SkeletalMeshComponent.h"
+#include "Core/HBCharacterBase.h"      // 상태 태그(HasStateTag)
 #include "DrawDebugHelpers.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
+#include "Interfaces/HBAimProvider.h"  // AddRecoil
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
-#include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType
+#include "TimerManager.h"
+#include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType, HBCollision
+#include "Types/HBGameplayTags.h"      // State.Player.Reloading, State.Player.Downed
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBWeapon, Log, All);
 
 // 무기 컴포넌트에서만 쓰는 설정값과 보조 함수를 모아 둔거다
 namespace HBWeaponComponentPrivate
 {
-	
-	// ECollisionChannel: 언리얼의 충돌 채널 타입
-    // ECC_GameTraceChannel2 : 프로젝트에서 추가한 사용자 지정 트레이스 채널 중 하나
-	// WeaponTraceChannel : 그 채널에 붙인 코드용 이름
-	// constexpr : 값이 고정된 상수라는 뜻
-	constexpr ECollisionChannel WeaponTraceChannel = ECC_GameTraceChannel2;
-
 	// 약점 판정에 쓰는 피지컬 머티리얼 에셋 이름
 	const FName WeakPointPhysicalMaterialName(TEXT("PM_WeakPoint"));
 
@@ -41,6 +40,9 @@ namespace HBWeaponComponentPrivate
 	// 조준점이 표면 위의 점이라 정확히 그 지점에서 끝나면 부동소수 오차로 표면을 놓칠 수 있기 때문이다.
 	// 벽 두께보다 충분히 작아야 벽 너머를 맞히지 않는다.
 	constexpr float AimPointTraceExtension = 2.0f;
+
+	// 재장전 중 취소와 완료를 확인하는 간격(초).
+	constexpr float ReloadCheckInterval = 0.1f;
 
 	
 	// 피격 결과로 피격 부위를 판정한다. 우선순위: WeakPoint > Head > Limb > Body.
@@ -124,8 +126,73 @@ void UHBWeaponComponent::SetEquippedWeapon(AHBWeaponActor* InWeaponActor)
 		return;
 	}
 
+	// 무기를 바꾸면 이전 무기의 연사와 재장전을 멈춘다.
+	StopAutomaticFire();
+	StopReload();
+
+	// 이전 무기는 숨긴다. 숨김 상태는 클라이언트로 복제된다.
+	if (IsValid(EquippedWeapon) && EquippedWeapon != InWeaponActor)
+	{
+		EquippedWeapon->SetActorHiddenInGame(true);
+	}
+
 	// 서버에서 장착 무기를 바꾼다. 클라이언트는 복제로 받는다.
 	EquippedWeapon = InWeaponActor;
+
+	if (IsValid(EquippedWeapon))
+	{
+		EquippedWeapon->SetActorHiddenInGame(false);
+		AttachEquippedWeapon();
+	}
+
+	ObserveEquippedWeaponAmmo();
+}
+
+void UHBWeaponComponent::OnRep_EquippedWeapon()
+{
+	ObserveEquippedWeaponAmmo();
+}
+
+void UHBWeaponComponent::ObserveEquippedWeaponAmmo()
+{
+	if (AHBWeaponActor* PreviousWeapon = ObservedWeapon.Get())
+	{
+		PreviousWeapon->OnAmmoChanged.RemoveAll(this);
+	}
+
+	ObservedWeapon = EquippedWeapon;
+
+	if (IsValid(EquippedWeapon))
+	{
+		EquippedWeapon->OnAmmoChanged.AddUObject(this, &UHBWeaponComponent::HandleWeaponAmmoChanged);
+	}
+
+	// 무기를 바꾼 순간의 탄약도 알린다.
+	HandleWeaponAmmoChanged();
+}
+
+void UHBWeaponComponent::HandleWeaponAmmoChanged()
+{
+	const bool bHasWeapon = IsValid(EquippedWeapon);
+	OnAmmoChanged.Broadcast(
+		bHasWeapon ? EquippedWeapon->GetCurrentAmmo() : 0,
+		bHasWeapon ? EquippedWeapon->GetReserveAmmo() : 0);
+}
+
+void UHBWeaponComponent::AttachEquippedWeapon()
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	USkeletalMeshComponent* CharacterMesh = Character ? Character->GetMesh() : nullptr;
+
+	// 소켓이 없는데 붙이면 무기가 메시 원점(발밑)에 붙으므로 경고만 남기고 붙이지 않는다.
+	if (!IsValid(CharacterMesh) || !CharacterMesh->DoesSocketExist(WeaponSocketName))
+	{
+		UE_LOG(LogHBWeapon, Warning, TEXT("AttachEquippedWeapon: Socket '%s' was not found on %s."), *WeaponSocketName.ToString(), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	EquippedWeapon->AttachToComponent(CharacterMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, WeaponSocketName);
+	UE_LOG(LogHBWeapon, Verbose, TEXT("AttachEquippedWeapon: %s attached to '%s' on %s."), *EquippedWeapon->GetName(), *WeaponSocketName.ToString(), *Character->GetName());
 }
 
 AHBWeaponActor* UHBWeaponComponent::GetEquippedWeapon() const
@@ -140,9 +207,214 @@ void UHBWeaponComponent::RequestFireSingleShot()
 	ServerFireSingleShot();
 }
 
+void UHBWeaponComponent::StartFire()
+{
+	ServerStartFire();
+}
+
+void UHBWeaponComponent::StopFire()
+{
+	ServerStopFire();
+}
+
+void UHBWeaponComponent::Reload()
+{
+	ServerReload();
+}
+
+void UHBWeaponComponent::ServerReload_Implementation()
+{
+	AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
+	UWorld* World = GetWorld();
+	if (!IsValid(Character) || !IsValid(WeaponData) || World == nullptr)
+	{
+		return;
+	}
+
+	if (IsReloading() || IsOwnerDowned() || !EquippedWeapon->CanReload())
+	{
+		return;
+	}
+
+	StopAutomaticFire();
+
+	const float ReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	ReloadEndTime = World->GetTimeSeconds() + ReloadTime;
+
+	Character->SetStateTag(HBGameplayTags::State_Player_Reloading, true);
+	World->GetTimerManager().SetTimer(
+		ReloadTimerHandle,
+		this,
+		&UHBWeaponComponent::UpdateReload,
+		HBWeaponComponentPrivate::ReloadCheckInterval,
+		true);
+
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.1f s)."), *EquippedWeapon->GetName(), ReloadTime);
+}
+
+void UHBWeaponComponent::UpdateReload()
+{
+	if (IsOwnerDowned() || !IsValid(EquippedWeapon))
+	{
+		StopReload();
+		UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: canceled."));
+		return;
+	}
+
+	if (GetWorld()->GetTimeSeconds() < ReloadEndTime)
+	{
+		return;
+	}
+
+	StopReload();
+	EquippedWeapon->RefillMagazine();
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: finished. Ammo %d / %d."), EquippedWeapon->GetCurrentAmmo(), EquippedWeapon->GetReserveAmmo());
+}
+
+void UHBWeaponComponent::StopReload()
+{
+	UWorld* World = GetWorld();
+	if (World == nullptr || !World->GetTimerManager().IsTimerActive(ReloadTimerHandle))
+	{
+		return;
+	}
+
+	World->GetTimerManager().ClearTimer(ReloadTimerHandle);
+
+	if (AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner()))
+	{
+		Character->SetStateTag(HBGameplayTags::State_Player_Reloading, false);
+	}
+}
+
+bool UHBWeaponComponent::IsReloading() const
+{
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
+bool UHBWeaponComponent::IsOwnerDowned() const
+{
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(GetOwner());
+	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Downed);
+}
+
+void UHBWeaponComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopAutomaticFire();
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ReloadTimerHandle);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void UHBWeaponComponent::ServerFireSingleShot_Implementation()
 {
 	PerformServerSingleShot();
+}
+
+void UHBWeaponComponent::ServerStartFire_Implementation()
+{
+	StopAutomaticFire();
+
+	// 누른 순간 바로 한 발을 쏘고, 연사 무기면 이어서 예약한다.
+	PerformServerSingleShot();
+	ScheduleNextAutomaticShot();
+}
+
+void UHBWeaponComponent::ServerStopFire_Implementation()
+{
+	StopAutomaticFire();
+}
+
+void UHBWeaponComponent::SendRecoil(const UHBWeaponDataAsset& WeaponData)
+{
+	const float Pitch = WeaponData.VerticalRecoil;
+	const float HorizontalRange = FMath::Abs(WeaponData.HorizontalRecoilRange);
+	const float Yaw = FMath::FRandRange(-HorizontalRange, HorizontalRange);
+
+	ClientApplyRecoil(Pitch, Yaw, WeaponData.RecoilRecoverySpeed);
+}
+
+void UHBWeaponComponent::ClientApplyRecoil_Implementation(float Pitch, float Yaw, float RecoverySpeed)
+{
+	// 반동은 직접 조종하는 플레이어의 화면에서만 처리한다.
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled())
+	{
+		return;
+	}
+
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Recoil: Pitch %.2f, Yaw %.2f, RecoverySpeed %.1f"), Pitch, Yaw, RecoverySpeed);
+
+	// 시점을 올리고 되돌리는 것은 Player가 처리한다. 한 발에 한 번만 불러야 한다.
+	if (IHBAimProvider* AimProvider = Cast<IHBAimProvider>(GetOwner()))
+	{
+		AimProvider->AddRecoil(Pitch, Yaw, RecoverySpeed);
+	}
+}
+
+void UHBWeaponComponent::ScheduleNextAutomaticShot()
+{
+	// 다운되거나 재장전 중이거나 탄창이 비면 연사를 끝낸다. 다시 쏘려면 발사 버튼을 다시 눌러야 한다.
+	if (IsOwnerDowned() || IsReloading() || (IsValid(EquippedWeapon) && EquippedWeapon->GetCurrentAmmo() <= 0))
+	{
+		return;
+	}
+
+	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
+	UWorld* World = GetWorld();
+	if (!IsValid(WeaponData) || World == nullptr || !WeaponData->bIsAutomatic)
+	{
+		return;
+	}
+
+	const float FireRate = WeaponData->FireRate;
+	if (!FMath::IsFinite(FireRate) || FireRate <= 0.0f)
+	{
+		return;
+	}
+
+	// 보통은 다음 발사가 허용되는 시간까지 기다린다. 이번 발사가 실패해 그 시간이 갱신되지 않았으면 한 간격 뒤에 다시 시도한다.
+	const double RemainingTime = NextAllowedFireTime - World->GetTimeSeconds();
+	const double Delay = RemainingTime > 0.0 ? RemainingTime : 60.0 / static_cast<double>(FireRate);
+
+	// SetTimer는 0 이하의 시간을 받으면 타이머를 해제하므로 최솟값을 둔다.
+	World->GetTimerManager().SetTimer(
+		AutomaticFireTimerHandle,
+		this,
+		&UHBWeaponComponent::HandleAutomaticFire,
+		FMath::Max(static_cast<float>(Delay), UE_KINDA_SMALL_NUMBER),
+		false);
+}
+
+void UHBWeaponComponent::HandleAutomaticFire()
+{
+	// 조종하는 플레이어가 없으면 버튼을 뗐다는 요청이 오지 않으므로 여기서 멈춘다.
+	if (!IsValid(GetOwnerController()))
+	{
+		return;
+	}
+
+	PerformServerSingleShot();
+	ScheduleNextAutomaticShot();
+}
+
+void UHBWeaponComponent::MulticastWeaponFired_Implementation()
+{
+	OnWeaponFired.Broadcast();
+}
+
+void UHBWeaponComponent::StopAutomaticFire()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AutomaticFireTimerHandle);
+	}
 }
 
 void UHBWeaponComponent::PerformServerSingleShot()
@@ -156,9 +428,21 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		return;
 	}
 
+	if (IsOwnerDowned())
+	{
+		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: %s is downed."), *Owner->GetName());
+		return;
+	}
+
 	if (!IsValid(EquippedWeapon))
 	{
 		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: No equipped weapon on %s."), *Owner->GetName());
+		return;
+	}
+
+	if (IsReloading() || EquippedWeapon->GetCurrentAmmo() <= 0)
+	{
+		UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: %s is reloading or out of ammo."), *EquippedWeapon->GetName());
 		return;
 	}
 
@@ -216,7 +500,18 @@ void UHBWeaponComponent::PerformServerSingleShot()
 	}
 
 	// 여기까지 통과하면 실제로 한 발을 쏜 것으로 보고 발사 간격을 시작한다. 빗맞거나 막혀도 적용된다.
-	NextAllowedFireTime = CurrentTime + FireInterval;
+	// 연사 타이머는 프레임 단위로 실행되어 조금씩 늦는다. 한 프레임 이내로 늦었으면 원래 예정 시간을 기준으로 삼아 연사 속도가 느려지지 않게 한다.
+	const bool bFiredOnSchedule = CurrentTime - NextAllowedFireTime <= World->GetDeltaSeconds();
+	NextAllowedFireTime = (bFiredOnSchedule ? NextAllowedFireTime : CurrentTime) + FireInterval;
+
+	// 빗맞거나 총구가 막혀도 한 발을 쓴다.
+	EquippedWeapon->ConsumeAmmo();
+
+	// 발사가 확정됐으므로 모든 머신에 알린다. 사격 애니메이션은 이 알림을 받아 재생한다.
+	MulticastWeaponFired();
+
+	// 반동은 쏜 플레이어에게만 보낸다. 사격 애니메이션과 맞추기 위해 빗나가거나 총구가 막혀도 준다.
+	SendRecoil(*WeaponData);
 
 	// ViewRotation.Vector()는 회전값을 단위 벡터로 변환한다. (방향만 나타내고 크기는 1)
 	const FVector ViewDirection = ViewRotation.Vector();
@@ -230,7 +525,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 
 	FHitResult AimHit;
 	// 카메라에서 화면 중앙 방향으로 1차 트레이스를 쏴서 조준점을 찾는다.
-	const bool bAimHit = World->LineTraceSingleByChannel(AimHit, ViewLocation, AimTraceEnd, WeaponTraceChannel, TraceParams);
+	const bool bAimHit = World->LineTraceSingleByChannel(AimHit, ViewLocation, AimTraceEnd, HBCollision::WeaponTrace, TraceParams);
 	// 조준점은 맞은 지점이 있으면 그 지점, 없으면 화면 중앙 방향 끝점이다.
 	const FVector AimPoint = bAimHit ? FVector(AimHit.ImpactPoint) : AimTraceEnd;
 
@@ -282,7 +577,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 
 		// 총구가 대상 콜리전 안쪽에서 시작하면 라인 트레이스가 그 대상을 맞히지 못한다.
 		// 이 경우 빗맞음으로 처리되며, 피해를 주지 않는 쪽으로 안전하게 실패한다.
-		bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, WeaponTraceChannel, TraceParams);
+		bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
 	}
 	else
 	{
@@ -305,7 +600,7 @@ void UHBWeaponComponent::PerformServerSingleShot()
 			ShotTraceEnd = MuzzleLocation + ShotDirection * ShotTraceLength;
 
 			// 총구에서 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한다.
-			bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, WeaponTraceChannel, TraceParams);
+			bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
 		}
 	}
 
@@ -408,7 +703,7 @@ bool UHBWeaponComponent::IsMuzzlePathClear(const FVector& InMuzzleLocation, cons
 		PathHit,
 		Owner->GetActorLocation(),
 		InMuzzleLocation,
-		HBWeaponComponentPrivate::WeaponTraceChannel,
+		HBCollision::WeaponTrace,
 		InParams);
 
 	return !bBlocked; // 막히지 않았으면 총구 경로가 안전하다.
