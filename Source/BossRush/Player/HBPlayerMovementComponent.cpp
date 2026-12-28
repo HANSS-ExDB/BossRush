@@ -12,6 +12,14 @@ float UHBPlayerMovementComponent::GetMaxSpeed() const
 {
 	const float MaxSpeed = Super::GetMaxSpeed();
 
+	// 다운 속도는 조준보다 먼저 본다. 다운은 서버가 정해 태그로 복제하므로 이동 플래그에 싣지 않는다.
+	// 태그가 도착하기 전까지는 클라이언트가 더 빨라, 다운되는 순간 위치 보정이 한 번 생길 수 있다.
+	const AHBPlayerCharacter* PlayerCharacter = Cast<AHBPlayerCharacter>(CharacterOwner);
+	if (PlayerCharacter && PlayerCharacter->IsDowned() && IsMovingOnGround())
+	{
+		return DownedCrawlSpeed;
+	}
+
 	// 공중에서는 속도를 줄이지 않는다. 점프 중 조준했을 때 갑자기 느려지지 않게 한다.
 	return (bWantsToAim && IsMovingOnGround() ? MaxSpeed * AimSpeedMultiplier : MaxSpeed);
 }

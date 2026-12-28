@@ -58,24 +58,46 @@ static FAutoConsoleCommandWithWorldAndArgs CmdAddRecoil(
 		}
 	}));
 
-// Combat의 재장전 없이 재장전 태그의 반응을 확인하는 명령. 서버(호스트) 창에서만 동작하고, 모든 플레이어 캐릭터에 적용한다.
-// 예) hb.Player.SetReloading 1 (켜기) / 0 (끄기)
+// 상태 태그의 반응만 확인하는 명령. 서버(호스트) 창에서만 동작하고, 모든 플레이어 캐릭터에 적용한다.
+// 태그만 바꾸므로 Combat의 재장전, Core의 다운 판정(LifeState, 출혈)은 움직이지 않는다.
+// 예) hb.Player.SetDowned 1 (켜기) / 0 (끄기)
+static void SetStateTagOnAllPlayers(const TArray<FString>& Args, UWorld* World, const FGameplayTag& Tag)
+{
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		UE_LOG(LogHBPlayer, Warning, TEXT("상태 태그 명령은 서버(호스트) 창에서 입력하세요. (%s)"), *Tag.ToString());
+		return;
+	}
+
+	const bool bEnabled = Args.IsValidIndex(0) && FCString::Atoi(*Args[0]) != 0;
+	for (TActorIterator<AHBPlayerCharacter> It(World); It; ++It)
+	{
+		It->SetStateTag(Tag, bEnabled);
+	}
+}
+
 static FAutoConsoleCommandWithWorldAndArgs CmdSetReloading(
 	TEXT("hb.Player.SetReloading"),
 	TEXT("모든 플레이어 캐릭터의 재장전 태그를 켜거나 끈다 (서버 전용). 인자: 1 또는 0"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
-		if (!World || World->GetNetMode() == NM_Client)
-		{
-			UE_LOG(LogHBPlayer, Warning, TEXT("hb.Player.SetReloading: 서버(호스트) 창에서 입력하세요."));
-			return;
-		}
+		SetStateTagOnAllPlayers(Args, World, HBGameplayTags::State_Player_Reloading);
+	}));
 
-		const bool bReloading = Args.IsValidIndex(0) && FCString::Atoi(*Args[0]) != 0;
-		for (TActorIterator<AHBPlayerCharacter> It(World); It; ++It)
-		{
-			It->SetStateTag(HBGameplayTags::State_Player_Reloading, bReloading);
-		}
+static FAutoConsoleCommandWithWorldAndArgs CmdSetDowned(
+	TEXT("hb.Player.SetDowned"),
+	TEXT("모든 플레이어 캐릭터의 다운 태그를 켜거나 끈다 (서버 전용). 인자: 1 또는 0"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		SetStateTagOnAllPlayers(Args, World, HBGameplayTags::State_Player_Downed);
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs CmdSetReviving(
+	TEXT("hb.Player.SetReviving"),
+	TEXT("모든 플레이어 캐릭터의 소생 중 태그를 켜거나 끈다 (서버 전용). 인자: 1 또는 0"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		SetStateTagOnAllPlayers(Args, World, HBGameplayTags::State_Player_Reviving);
 	}));
 #endif
 
@@ -261,6 +283,16 @@ bool AHBPlayerCharacter::IsInFireStance() const
 	return HasStateTag(HBGameplayTags::State_Player_FireStance);
 }
 
+bool AHBPlayerCharacter::IsDowned() const
+{
+	return HasStateTag(HBGameplayTags::State_Player_Downed);
+}
+
+bool AHBPlayerCharacter::IsReviving() const
+{
+	return HasStateTag(HBGameplayTags::State_Player_Reviving);
+}
+
 void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 {
 	Super::OnStateTagChanged(Tag, bEnabled);
@@ -291,6 +323,15 @@ void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 		// 재장전은 본인 화면도 서버 값을 따른다. 재장전을 시작할 수 있는지는 서버가 정하기 때문이다.
 		HandleReloadingChanged(bEnabled);
 	}
+	else if (Tag == HBGameplayTags::State_Player_Downed || Tag == HBGameplayTags::State_Player_Reviving)
+	{
+		// 재장전처럼 본인 화면도 서버 값을 따른다. 다운과 소생은 서버(GameMode)가 정하기 때문이다.
+		// 꺼질 때는 할 일이 없다. 막혀 있던 행동은 키를 다시 누르면 시작된다.
+		if (bEnabled)
+		{
+			StopAllActions();
+		}
+	}
 }
 
 void AHBPlayerCharacter::ApplyAimState(bool bAiming)
@@ -312,10 +353,45 @@ void AHBPlayerCharacter::UpdateFacingMode()
 	Movement->bUseControllerDesiredRotation = bFaceCamera;	// 즉시 전환되지 않고 부드럽게 회전이 된다.
 }
 
+bool AHBPlayerCharacter::CanAct() const
+{
+	return !IsDowned() && !IsReviving();
+}
+
+void AHBPlayerCharacter::StopAllActions()
+{
+	// 다른 사람 화면에서는 할 일이 없다. 조준과 사격 자세가 꺼진 것은 서버가 태그로 복제해 준다.
+	if (!IsLocallyControlled() && !HasAuthority())
+	{
+		return;
+	}
+
+	SetAiming(false);
+	EndFireStance();
+	StopJumping();
+	ResetRecoil();
+
+	// 다운은 Combat도 서버에서 연사를 멈추지만, 소생은 확인하지 않으므로 여기서 멈춘다.
+	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
+	{
+		WeaponHandler->StopFire();
+	}
+}
+
+bool AHBPlayerCharacter::CanJumpInternal_Implementation() const
+{
+	return CanAct() && Super::CanJumpInternal_Implementation();
+}
+
 bool AHBPlayerCharacter::CanAim() const
 {
+	// 다운됐거나 소생하는 중에는 조준할 수 없다.
+	if (!CanAct())
+	{
+		return false;
+	}
+
 	// 재장전 중에는 조준할 수 없다 (기준: 재장전하면 조준 해제).
-	// 다운 등 다른 조건은 해당 작업 때 여기에 추가한다.
 	if (IsReloading() && !CanAimWhileReloading())
 	{
 		return false;
@@ -563,6 +639,7 @@ void AHBPlayerCharacter::ApplyPlayerStats()
 	if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
 	{
 		Movement->AimSpeedMultiplier = PlayerStats->ADSSpeedMultiplier;
+		Movement->DownedCrawlSpeed = PlayerStats->DownedCrawlSpeed;
 	}
 
 	// 기본 시점 카메라 값.
@@ -598,7 +675,8 @@ void AHBPlayerCharacter::SetAiming(bool bNewIsAiming)
 	// 서버 (리슨 서버 호스트 포함): 태그를 바꾸면 OnStateTagChanged → ApplyAimState가 불리고, 다른 클라이언트에 복제된다.
 	// 서버에 따로 RPC를 보내지 않는다. 클라이언트의 WantsToAim이 이동 플래그(FLAG_Custom_0)로 서버에 가고,
 	// 서버의 UpdateFromCompressedFlags가 이 함수를 부른다.
-	SetStateTag(HBGameplayTags::State_Player_Aiming, bNewIsAiming);
+	// 다운·소생 중에는 켜지 않는다. 클라이언트가 아직 태그를 받지 못해 조준 플래그를 계속 보낼 수 있다.
+	SetStateTag(HBGameplayTags::State_Player_Aiming, bNewIsAiming && CanAct());
 }
 
 void AHBPlayerCharacter::SetFireStance(bool bNewInFireStance)
@@ -620,7 +698,8 @@ void AHBPlayerCharacter::SetFireStance(bool bNewInFireStance)
 	}
 
 	// 서버: 태그를 바꾸면 OnStateTagChanged → UpdateFacingMode가 불리고, 다른 클라이언트에 복제된다.
-	SetStateTag(HBGameplayTags::State_Player_FireStance, bNewInFireStance);
+	// 다운·소생 중에 켜지 않는 이유는 SetAiming과 같다.
+	SetStateTag(HBGameplayTags::State_Player_FireStance, bNewInFireStance && CanAct());
 }
 
 void AHBPlayerCharacter::EndFireStance()
@@ -633,6 +712,12 @@ void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
 	if (!Controller || Axis.IsNearlyZero())
+	{
+		return;
+	}
+
+	// 소생하는 동안에는 움직이지 않는다. 다운 중에는 기어갈 수 있으므로 막지 않는다.
+	if (IsReviving())
 	{
 		return;
 	}
@@ -655,6 +740,11 @@ void AHBPlayerCharacter::Input_Look(const FInputActionValue& Value)
 
 void AHBPlayerCharacter::Input_JumpStarted()
 {
+	// Jump()를 부르면 키를 뗄 때까지 점프 요청이 남아, 누른 채로 소생되면 바로 뛰게 된다. 그래서 요청 자체를 막는다.
+	if (!CanAct())
+	{
+		return;
+	}
 	Jump();
 }
 
@@ -679,6 +769,11 @@ void AHBPlayerCharacter::Input_AimCompleted()
 
 void AHBPlayerCharacter::Input_FireStarted()
 {
+	if (!CanAct())
+	{
+		return;
+	}
+
 	// 유지 시간 안에 다시 쏘면 사격 자세를 이어 간다.
 	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
 	SetFireStance(true);
@@ -710,6 +805,11 @@ void AHBPlayerCharacter::Input_FireCompleted()
 
 void AHBPlayerCharacter::Input_ReloadStarted()
 {
+	if (!CanAct())
+	{
+		return;
+	}
+
 	// 요청만 보낸다. 재장전이 시작되면 서버가 재장전 태그를 켜고, 조준 해제와 동작은 HandleReloadingChanged가 한다.
 	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
 	{

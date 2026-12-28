@@ -30,6 +30,9 @@ public:
 	// 조준 중 이동속도 배율. 캐릭터가 DA_Player_Default의 ADSSpeedMultiplier로 채운다.
 	float AimSpeedMultiplier = 1.0f;
 
+	// 다운 중 기어가는 속도 (cm/s). 1은 임시 초기값이고, 캐릭터가 DA_Player_Default의 DownedCrawlSpeed로 채운다.
+	float DownedCrawlSpeed = 1.0f;
+
 protected:
 	virtual bool ClientUpdatePositionAfterServerUpdate() override;
 
