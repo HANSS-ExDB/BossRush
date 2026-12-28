@@ -5,7 +5,6 @@
 
 #include "GameFramework/Character.h"
 #include "Player/HBPlayerCharacter.h"
-#include "Types/HBGameplayTags.h"
 
 #pragma region UHBPlayerMovementComponent
 
@@ -13,25 +12,17 @@ float UHBPlayerMovementComponent::GetMaxSpeed() const
 {
 	const float MaxSpeed = Super::GetMaxSpeed();
 
-	// 다운 중에는 기어간다. 맞고 날아가는 중에는 속도를 바꾸지 않는다.
-	if (IsDowned() && IsMovingOnGround())
+	// 다운 속도는 조준보다 먼저 본다. 다운은 서버가 정해 태그로 복제하므로 이동 플래그에 싣지 않는다.
+	// 태그가 도착하기 전까지는 클라이언트가 더 빨라, 다운되는 순간 위치 보정이 한 번 생길 수 있다.
+	const AHBPlayerCharacter* PlayerCharacter = Cast<AHBPlayerCharacter>(CharacterOwner);
+	if (PlayerCharacter && PlayerCharacter->IsDowned() && IsMovingOnGround())
 	{
+		// 감속 등으로 원래 속도가 더 낮으면 그 값을 따른다. 다운됐다고 빨라지지 않게 한다.
 		return FMath::Min(MaxSpeed, DownedCrawlSpeed);
 	}
 
 	// 공중에서는 속도를 줄이지 않는다. 점프 중 조준했을 때 갑자기 느려지지 않게 한다.
 	return (bWantsToAim && IsMovingOnGround() ? MaxSpeed * AimSpeedMultiplier : MaxSpeed);
-}
-
-bool UHBPlayerMovementComponent::CanAttemptJump() const
-{
-	return !IsDowned() && Super::CanAttemptJump();
-}
-
-bool UHBPlayerMovementComponent::IsDowned() const
-{
-	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(CharacterOwner);
-	return Character && Character->HasStateTag(HBGameplayTags::State_Player_Downed);
 }
 
 void UHBPlayerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)

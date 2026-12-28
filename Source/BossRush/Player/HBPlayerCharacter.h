@@ -49,6 +49,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Aim")
 	bool IsInFireStance() const;
 
+	// 다운 상태인지. 상태 태그 State.Player.Downed (Core가 서버에서 켜고 끈다).
+	UFUNCTION(BlueprintPure, Category = "State")
+	bool IsDowned() const;
+
+	// 동료를 소생하는 중인지. 상태 태그 State.Player.Reviving (Core가 서버에서 켜고 끈다).
+	UFUNCTION(BlueprintPure, Category = "State")
+	bool IsReviving() const;
+
 	// IHBAimProvider. 카메라 화면 중앙이 가리키는 지점 (본인 클라이언트에서만 실제 카메라 기준)
 	UFUNCTION(BlueprintPure, Category = "Aim")
 	virtual FVector GetAimPoint() const override;
@@ -91,6 +99,9 @@ protected:
 	// AHBCharacterBase. 상태 태그가 켜지거나 꺼질 때 (서버의 SetStateTag, 클라이언트의 복제 모두)
 	virtual void OnStateTagChanged(FGameplayTag Tag, bool bEnabled) override;
 
+	// 다운·소생 중에는 점프할 수 없다. 본인 화면과 서버 양쪽에서 불린다.
+	virtual bool CanJumpInternal_Implementation() const override;
+
 private:
 	// PlayerStats의 이동 속도, 기본 시점 카메라 값을 컴포넌트에 넣는다.
 	void ApplyPlayerStats();
@@ -111,6 +122,12 @@ private:
 	// 조준 중이거나 사격 자세면 몸이 카메라 방향을, 아니면 이동 방향을 보게 한다.
 	void UpdateFacingMode();
 
+	// 조준·사격·재장전·점프를 할 수 있는 상태인지. 다운됐거나 동료를 소생하는 중이면 false.
+	bool CanAct() const;
+
+	// 다운되거나 소생을 시작할 때, 하고 있던 조준·사격·점프를 모두 멈춘다.
+	void StopAllActions();
+
 	// 지금 조준을 시작하거나 유지해도 되는지. 조준 가능 조건은 이 함수 한 곳에서만 판단한다.
 	bool CanAim() const;
 
@@ -120,12 +137,6 @@ private:
 
 	// 재장전 중인지. 상태 태그 State.Player.Reloading (Combat이 서버에서 켜고 끈다).
 	bool IsReloading() const;
-
-	// 다운 중인지. 상태 태그 State.Player.Downed (Core의 GameMode가 서버에서 켜고 끈다).
-	bool IsDowned() const;
-
-	// 다운됐을 때 하던 조준, 사격 자세, 점프를 멈춘다. 속도와 점프 금지는 UHBPlayerMovementComponent가 한다.
-	void HandleDowned();
 
 	// 재장전 태그가 켜지거나 꺼졌을 때. 조준을 풀고 재장전 동작을 재생하거나 멈춘다.
 	void HandleReloadingChanged(bool bReloading);
