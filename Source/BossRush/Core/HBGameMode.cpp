@@ -1,6 +1,10 @@
 #include "Core/HBGameMode.h"
 #include "BossRush.h"
+#include "Boss/HBBossCharacter.h"
+#include "Boss/HBBossDataAsset.h"
+#include "Components/CapsuleComponent.h"
 #include "Core/HBCharacterBase.h"
+#include "EngineUtils.h"
 #include "Core/HBGameRulesDataAsset.h"
 #include "Core/HBGameState.h"
 #include "Core/HBHealthComponent.h"
@@ -114,6 +118,7 @@ void AHBGameMode::StartNextBoss()
 	ResetAllDownCounts();
 	HBGameState->SetCurrentBossIndex(NextIndex);
 	HBGameState->SetRushPhase(EHBRushPhase::Boss);
+	SpawnCurrentBoss();
 }
 
 void AHBGameMode::HandlePlayerHealthDepleted(AController* Victim)
@@ -208,6 +213,16 @@ void AHBGameMode::NotifyBossDefeated(AActor* Boss)
 	const int32 BossIndex = HBGameState->GetCurrentBossIndex();
 	const bool bLastBoss = BossIndex + 1 >= RushData->Bosses.Num();
 	UE_LOG(LogHBRush, Log, TEXT("보스 처치: Index %d / 보스 수 %d (%s)"), BossIndex, RushData->Bosses.Num(), *GetNameSafe(Boss));
+
+	// 보스가 직접 알렸으면 보스가 시체 시간 뒤 스스로 사라진다. 테스트 명령(Boss 없음)이면 여기서 치운다.
+	if (Boss)
+	{
+		HBGameState->SetCurrentBoss(nullptr);
+	}
+	else
+	{
+		DespawnCurrentBoss();
+	}
 
 	// 정비 내용(부활, 보급, 제한 시간)은 6주차. 지금은 단계만 넘긴다. 다운된 사람의 출혈은 정비 중에도 계속 흐른다.
 	if (bLastBoss)
@@ -347,6 +362,7 @@ void AHBGameMode::OnReadyCountdownFinished()
 
 	UE_LOG(LogHBRush, Log, TEXT("출격: RushId %s"), *NewRushId.ToString());
 	HBGameState->SetRushPhase(EHBRushPhase::Boss);
+	SpawnCurrentBoss();
 }
 
 void AHBGameMode::ResetAllReady()
@@ -369,6 +385,83 @@ void AHBGameMode::ResetAllDownCounts()
 			HBPlayerState->SetDownCount(0);
 		}
 	}
+}
+
+// ---- 보스 스폰 ----
+
+void AHBGameMode::SpawnCurrentBoss()
+{
+	AHBGameState* HBGameState = GetGameState<AHBGameState>();
+	if (!HBGameState || !RushData)
+	{
+		return;
+	}
+
+	const int32 BossIndex = HBGameState->GetCurrentBossIndex();
+	UHBBossDataAsset* BossData = RushData->Bosses.IsValidIndex(BossIndex) ? RushData->Bosses[BossIndex].Get() : nullptr;
+	if (!BossData || !BossData->BossClass || !BossData->BossClass->IsChildOf(AHBBossCharacter::StaticClass()))
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("보스 스폰 안 함: Index %d의 보스 에셋이 없거나 BossClass가 AHBBossCharacter 하위가 아님 (%s)"),
+			BossIndex, *GetNameSafe(BossData));
+		return;
+	}
+
+	AActor* SpawnPoint = nullptr;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->ActorHasTag(BossSpawnTag))
+		{
+			SpawnPoint = *It;
+			break;
+		}
+	}
+	if (!SpawnPoint)
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("보스 스폰 안 함: 태그 %s를 가진 액터가 레벨에 없음 (Target Point를 놓고 Actor Tags에 추가)"),
+			*BossSpawnTag.ToString());
+		return;
+	}
+
+	DespawnCurrentBoss();
+
+	// Target Point는 바닥에 놓이므로 캡슐 반 높이만큼 올려서 스폰한다.
+	FTransform SpawnTransform(SpawnPoint->GetActorRotation(), SpawnPoint->GetActorLocation());
+	if (const ACharacter* DefaultBoss = BossData->BossClass->GetDefaultObject<ACharacter>())
+	{
+		if (const UCapsuleComponent* Capsule = DefaultBoss->GetCapsuleComponent())
+		{
+			SpawnTransform.AddToTranslation(FVector(0.0, 0.0, Capsule->GetScaledCapsuleHalfHeight()));
+		}
+	}
+
+	// BeginPlay 전에 BossData를 넣어야 하므로 지연 스폰한다.
+	AHBBossCharacter* Boss = GetWorld()->SpawnActorDeferred<AHBBossCharacter>(BossData->BossClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Boss)
+	{
+		UE_LOG(LogHBRush, Warning, TEXT("보스 스폰 실패: %s"), *GetNameSafe(BossData->BossClass));
+		return;
+	}
+	Boss->InitializeFromData(BossData);
+	Boss->FinishSpawning(SpawnTransform);
+
+	HBGameState->SetCurrentBoss(Boss);
+	UE_LOG(LogHBRush, Log, TEXT("보스 스폰: Index %d, %s at %s"), BossIndex, *Boss->GetName(), *SpawnTransform.GetLocation().ToCompactString());
+}
+
+void AHBGameMode::DespawnCurrentBoss()
+{
+	AHBGameState* HBGameState = GetGameState<AHBGameState>();
+	AHBBossCharacter* Boss = HBGameState ? HBGameState->GetCurrentBoss() : nullptr;
+	if (!Boss)
+	{
+		return;
+	}
+
+	HBGameState->SetCurrentBoss(nullptr);
+	// 보스 공격 판정 도중(피해 → 전멸 → 여기)에 불릴 수 있으므로 바로 Destroy하지 않고 다음 틱 이후로 미룬다.
+	Boss->SetLifeSpan(0.1f);
+	UE_LOG(LogHBRush, Log, TEXT("보스 제거: %s"), *Boss->GetName());
 }
 
 // ---- 다운 · 사망 · 전멸 ----
@@ -463,6 +556,7 @@ void AHBGameMode::CheckRushWipe(const AController* Leaving)
 
 	UE_LOG(LogHBRush, Log, TEXT("러시 실패: 전멸 (%d명 모두 다운 또는 사망)"), NumPlayers);
 	ClearAllDownTimers();
+	DespawnCurrentBoss();
 	// Result로 바꾸기 전에 넣어야 OnRushPhaseChanged 시점에 맞는 값이 보인다.
 	HBGameState->SetRushCleared(false);
 	HBGameState->SetRushPhase(EHBRushPhase::Result);

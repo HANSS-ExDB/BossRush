@@ -49,6 +49,23 @@ public:
 	UFUNCTION(Exec)
 	void HBStopInteract();
 
+	// TEMP(Test): 3주차 보스 처치 테스트용. Combat 무기가 보스를 맞힐 수 있게 되면 지운다.
+	/** 호스트 전용. 현재 보스(없으면 레벨의 첫 보스)에 피해. 예: HBDamageBoss 500 */
+	UFUNCTION(Exec)
+	void HBDamageBoss(float Amount);
+
+	/** 호스트 전용. 약점을 Seconds초 동안 연다. 예: HBExposeBoss 10 */
+	UFUNCTION(Exec)
+	void HBExposeBoss(float Seconds);
+
+	/** 호스트 전용. 보스가 이 패턴만 쓰게 한다 (Slam, Sweep, Charge, Leap). 되돌리기: HBBossPattern None */
+	UFUNCTION(Exec)
+	void HBBossPattern(FName PatternId);
+
+	/** 호스트 전용. 빈손이면 소총을 주고, 모두 준비시켜 출격 (보스 테스트용) */
+	UFUNCTION(Exec)
+	void HBBossTest();
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void Server_SetReady(bool bNewIsReady);

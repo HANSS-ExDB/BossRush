@@ -291,6 +291,10 @@ void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 		// 재장전은 본인 화면도 서버 값을 따른다. 재장전을 시작할 수 있는지는 서버가 정하기 때문이다.
 		HandleReloadingChanged(bEnabled);
 	}
+	else if (Tag == HBGameplayTags::State_Player_Downed && bEnabled)
+	{
+		HandleDowned();
+	}
 }
 
 void AHBPlayerCharacter::ApplyAimState(bool bAiming)
@@ -314,8 +318,12 @@ void AHBPlayerCharacter::UpdateFacingMode()
 
 bool AHBPlayerCharacter::CanAim() const
 {
+	if (IsDowned())
+	{
+		return false;
+	}
 	// 재장전 중에는 조준할 수 없다 (기준: 재장전하면 조준 해제).
-	// 다운 등 다른 조건은 해당 작업 때 여기에 추가한다.
+	// 다른 조건은 해당 작업 때 여기에 추가한다.
 	if (IsReloading() && !CanAimWhileReloading())
 	{
 		return false;
@@ -331,6 +339,23 @@ bool AHBPlayerCharacter::CanAimWhileReloading() const
 bool AHBPlayerCharacter::IsReloading() const
 {
 	return HasStateTag(HBGameplayTags::State_Player_Reloading);
+}
+
+bool AHBPlayerCharacter::IsDowned() const
+{
+	return HasStateTag(HBGameplayTags::State_Player_Downed);
+}
+
+void AHBPlayerCharacter::HandleDowned()
+{
+	// 조준과 사격 자세는 본인 입력이 기준이라 본인 화면에서만 푼다. 서버와 다른 사람 화면에는 이동 플래그와 태그로 전달된다.
+	// 소생된 뒤에는 키를 다시 눌러야 한다 (재장전 뒤 조준과 같은 규칙).
+	if (IsLocallyControlled())
+	{
+		StopJumping();
+		SetAiming(false);
+		EndFireStance();
+	}
 }
 
 void AHBPlayerCharacter::HandleReloadingChanged(bool bReloading)
@@ -563,6 +588,7 @@ void AHBPlayerCharacter::ApplyPlayerStats()
 	if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
 	{
 		Movement->AimSpeedMultiplier = PlayerStats->ADSSpeedMultiplier;
+		Movement->DownedCrawlSpeed = PlayerStats->DownedCrawlSpeed;
 	}
 
 	// 기본 시점 카메라 값.
@@ -679,6 +705,12 @@ void AHBPlayerCharacter::Input_AimCompleted()
 
 void AHBPlayerCharacter::Input_FireStarted()
 {
+	// 다운 중에는 사격 자세도 잡지 않는다.
+	if (IsDowned())
+	{
+		return;
+	}
+
 	// 유지 시간 안에 다시 쏘면 사격 자세를 이어 간다.
 	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
 	SetFireStance(true);
