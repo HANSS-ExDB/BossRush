@@ -17,7 +17,8 @@ float UHBPlayerMovementComponent::GetMaxSpeed() const
 	const AHBPlayerCharacter* PlayerCharacter = Cast<AHBPlayerCharacter>(CharacterOwner);
 	if (PlayerCharacter && PlayerCharacter->IsDowned() && IsMovingOnGround())
 	{
-		return DownedCrawlSpeed;
+		// 감속 등으로 원래 속도가 더 낮으면 그 값을 따른다. 다운됐다고 빨라지지 않게 한다.
+		return FMath::Min(MaxSpeed, DownedCrawlSpeed);
 	}
 
 	// 공중에서는 속도를 줄이지 않는다. 점프 중 조준했을 때 갑자기 느려지지 않게 한다.
