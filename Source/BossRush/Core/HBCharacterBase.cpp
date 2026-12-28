@@ -1,9 +1,11 @@
 #include "Core/HBCharacterBase.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Core/HBGameMode.h"
 #include "Core/HBHealthComponent.h"
 #include "Core/HBPlayerState.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "Types/HBCombatTypes.h"
 
 #define LOCTEXT_NAMESPACE "HBCharacterBase"
 
@@ -11,6 +13,13 @@ AHBCharacterBase::AHBCharacterBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	HealthComponent = CreateDefaultSubobject<UHBHealthComponent>(TEXT("HealthComponent"));
+
+	// 몸끼리는 캡슐로만 막는다. 메시가 보스 캡슐(Enemy)까지 막으면, 팔다리가 캡슐에 파고들 때
+	// 보스가 겹침을 풀려고 위로 튕겨 나간다. 새 채널의 기본 반응이 Block이라 직접 꺼야 한다.
+	GetMesh()->SetCollisionResponseToChannel(HBCollision::Enemy, ECR_Ignore);
+
+	// 바닥에 그리는 보스 공격 예고(데칼)가 다리에 묻지 않게 한다.
+	GetMesh()->bReceivesDecals = false;
 }
 
 void AHBCharacterBase::BeginPlay()

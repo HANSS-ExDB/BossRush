@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "HBGameMode.generated.h"
 
+class AHBBossCharacter;
 class AHBPlayerState;
 class UHBGameRulesDataAsset;
 class UHBRushDataAsset;
@@ -83,6 +84,19 @@ protected:
 
 	/** 모든 플레이어 다운 횟수 0 (보스전 시작마다) */
 	void ResetAllDownCounts();
+
+	/**
+	 * 보스 단계에 들어갈 때 RushData->Bosses[CurrentBossIndex]의 BossClass를 스폰하고 GameState 현재 보스로 둔다.
+	 * 위치는 태그 BossSpawnTag를 가진 액터(레벨의 Target Point). 없으면 스폰하지 않고 경고.
+	 */
+	void SpawnCurrentBoss();
+
+	/** 현재 보스를 GameState에서 빼고 잠시 뒤 삭제한다 (러시 실패, 다음 보스 스폰 전, 테스트 명령) */
+	void DespawnCurrentBoss();
+
+	/** 보스 스폰 위치 액터의 태그. 아레나 레벨에 이 태그를 단 Target Point를 하나 둔다 */
+	UPROPERTY(EditDefaultsOnly, Category = "Rush")
+	FName BossSpawnTag = TEXT("BossSpawn");
 
 	/** 사망 처리: 출혈·소생 정리, LifeState Dead, 폰 정리, 관전 전환, 전멸 확인 */
 	void KillPlayer(AHBPlayerState* Victim, const FString& Reason);
