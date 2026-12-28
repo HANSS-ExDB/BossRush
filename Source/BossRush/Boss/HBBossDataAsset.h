@@ -70,6 +70,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "1.0"))
 	float MaxHP = 5000.0f;
 
+	/** 체력이 이 비율 이하가 되면 페이즈 2로 한 번 바뀐다 (0.5 = 50%). 0이면 페이즈 2 없음 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float Phase2HealthRatio = 0.5f;
+
 	/** 이동 속도 (CharacterMovement MaxWalkSpeed, cm/s) */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
 	float MoveSpeed = 400.0f;

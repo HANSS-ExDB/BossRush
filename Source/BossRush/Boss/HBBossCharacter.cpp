@@ -20,6 +20,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "Types/HBGameplayTags.h"
+#include "UnrealEngine.h"
 
 /** TEMP(Test): 보스 체력·상태 글자. 기본은 꺼짐. 콘솔에서 hb.Boss.Debug 1 */
 static TAutoConsoleVariable<bool> CVarBossDebug(
@@ -291,6 +292,35 @@ void AHBBossCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 		}
 		OnStaggeredChanged.Broadcast(bEnabled);
 	}
+	else if (Tag == HBGameplayTags::State_Boss_Phase2)
+	{
+		UE_LOG(LogHBBoss, Log, TEXT("[%s] 페이즈 변경 알림: %d"), *GetDebugStringForWorld(GetWorld()), GetCurrentPhase());
+		OnPhaseChanged.Broadcast(GetCurrentPhase());
+	}
+}
+
+// ---- 페이즈 ----
+
+int32 AHBBossCharacter::GetCurrentPhase() const
+{
+	return HasStateTag(HBGameplayTags::State_Boss_Phase2) ? 2 : 1;
+}
+
+bool AHBBossCharacter::ShouldEnterPhase2() const
+{
+	if (!HasAuthority() || bDefeated || !BossData || BossData->Phase2HealthRatio <= 0.0f || GetCurrentPhase() != 1)
+	{
+		return false;
+	}
+	const float CurrentHP = HealthComponent->GetCurrentHP();
+	return CurrentHP > 0.0f && CurrentHP <= HealthComponent->GetMaxHP() * BossData->Phase2HealthRatio;
+}
+
+void AHBBossCharacter::EnterPhase2()
+{
+	UE_LOG(LogHBBoss, Log, TEXT("페이즈 2 전환: %s HP %.0f / %.0f"),
+		*GetName(), HealthComponent->GetCurrentHP(), HealthComponent->GetMaxHP());
+	SetStateTag(HBGameplayTags::State_Boss_Phase2, true);
 }
 
 // ---- 대상 ----
@@ -321,9 +351,17 @@ bool AHBBossCharacter::CanTakeDamage() const
 
 void AHBBossCharacter::ApplyDamage(const FHBDamageInfo& DamageInfo)
 {
-	if (CanTakeDamage())
+	if (!CanTakeDamage())
 	{
-		Super::ApplyDamage(DamageInfo);
+		return;
+	}
+
+	Super::ApplyDamage(DamageInfo);
+
+	// 이 피해로 처치됐으면 위에서 HandleHealthDepleted가 이미 끝났다(bDefeated). 그때는 전환하지 않는다.
+	if (ShouldEnterPhase2())
+	{
+		EnterPhase2();
 	}
 }
 
@@ -415,7 +453,8 @@ void AHBBossCharacter::DrawDebugInfo() const
 		: HasStateTag(HBGameplayTags::State_Boss_Attacking) ? TEXT("ATTACK")
 		: HasStateTag(HBGameplayTags::State_Boss_WeakPointExposed) ? TEXT("WEAK POINT OPEN")
 		: TEXT("CHASE");
-	FString Text = FString::Printf(TEXT("HP %.0f / %.0f\n%s"), HealthComponent->GetCurrentHP(), HealthComponent->GetMaxHP(), StateText);
+	FString Text = FString::Printf(TEXT("HP %.0f / %.0f  PHASE %d\n%s"),
+		HealthComponent->GetCurrentHP(), HealthComponent->GetMaxHP(), GetCurrentPhase(), StateText);
 	for (const AHBBossPart* Part : Parts)
 	{
 		if (IsValid(Part) && !Part->IsBroken())

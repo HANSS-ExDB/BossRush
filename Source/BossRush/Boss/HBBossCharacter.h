@@ -14,6 +14,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnBossTargetChanged, AHBBossCharac
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnBossPartBroken, AHBBossCharacter*, Boss, AHBBossPart*, Part);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBossWeakPointExposedChanged, bool, bExposed);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBossStaggeredChanged, bool, bStaggered);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBossPhaseChanged, int32, NewPhase);
 
 /**
  * 보스 공통 클래스. 보스마다 블루프린트 하나 (BP_Boss_01 …): 메시, 애님, BehaviorTree를 지정한다.
@@ -21,6 +22,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBossStaggeredChanged, bool, bStag
  *
  * 약점 흐름: 패턴 끝(bExposesWeakPoint) → ExposeWeakPoints → 열린 부위를 쏴서 파괴 → 추가 피해 + 그로기.
  * 그로기 동안에는 남은 부위가 모두 열린다. 시간이 끝나면 닫힌다.
+ *
+ * 페이즈 흐름: 체력이 BossData의 Phase2HealthRatio 이하 → EnterPhase2 → State.Boss.Phase2 태그 → OnPhaseChanged (모든 머신).
+ * 한 번 켜진 태그는 끄지 않는다. 진행 중인 패턴, 약점 열림, 그로기는 건드리지 않는다.
  */
 UCLASS(Abstract)
 class BOSSRUSH_API AHBBossCharacter : public AHBCharacterBase
@@ -64,6 +68,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Boss")
 	bool IsDefeated() const { return bDefeated; }
 
+	/** 현재 페이즈 (1 또는 2). 따로 저장하지 않고 상태 태그에서 읽는다 */
+	UFUNCTION(BlueprintPure, Category = "Boss")
+	int32 GetCurrentPhase() const;
+
 	/** 약점 부위 (파괴된 것도 들어 있음). 클라이언트에서는 아직 도착하지 않은 부위가 nullptr일 수 있다 */
 	UFUNCTION(BlueprintPure, Category = "Boss|WeakPoint")
 	const TArray<AHBBossPart*>& GetParts() const { return ObjectPtrDecay(Parts); }
@@ -74,6 +82,10 @@ public:
 	/** 아래 델리게이트는 모두 모든 머신에서 불린다 (UI·이펙트 바인딩용) */
 	UPROPERTY(BlueprintAssignable, Category = "Boss")
 	FOnBossTargetChanged OnTargetChanged;
+
+	/** 페이즈가 바뀔 때. 스폰 직후(페이즈 1)에는 불리지 않으므로, 바인딩할 때 GetCurrentPhase로 현재 값을 먼저 읽는다 */
+	UPROPERTY(BlueprintAssignable, Category = "Boss")
+	FOnBossPhaseChanged OnPhaseChanged;
 
 	UPROPERTY(BlueprintAssignable, Category = "Boss|WeakPoint")
 	FOnBossPartBroken OnPartBroken;
@@ -104,6 +116,12 @@ protected:
 	void CloseWeakPoints();
 	void EndStagger();
 	bool HasUnbrokenPart() const;
+
+	/** 서버 전용. 살아 있고 페이즈 1이며 체력 비율이 기준 이하인지 */
+	bool ShouldEnterPhase2() const;
+
+	/** 서버 전용. 페이즈 2 전환을 모아 두는 곳. 연출과 수치 변화는 기획이 정해지면 여기에 붙인다 */
+	void EnterPhase2();
 
 	/** TEMP(Test): 머리 위에 체력·상태, 부위에 부위 체력을 글자로 표시한다 */
 	void DrawDebugInfo() const;
