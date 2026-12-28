@@ -121,6 +121,12 @@ private:
 	// 재장전 중인지. 상태 태그 State.Player.Reloading (Combat이 서버에서 켜고 끈다).
 	bool IsReloading() const;
 
+	// 다운 중인지. 상태 태그 State.Player.Downed (Core의 GameMode가 서버에서 켜고 끈다).
+	bool IsDowned() const;
+
+	// 다운됐을 때 하던 조준, 사격 자세, 점프를 멈춘다. 속도와 점프 금지는 UHBPlayerMovementComponent가 한다.
+	void HandleDowned();
+
 	// 재장전 태그가 켜지거나 꺼졌을 때. 조준을 풀고 재장전 동작을 재생하거나 멈춘다.
 	void HandleReloadingChanged(bool bReloading);
 
