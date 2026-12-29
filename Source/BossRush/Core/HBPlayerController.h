@@ -40,15 +40,6 @@ public:
 	UFUNCTION(Exec)
 	void HBNextBoss();
 
-	// TEMP(Test): 2주차 소생 테스트용. Player 파트가 IA_Interact를 RequestInteract/RequestStopInteract에 연결하면 지운다.
-	/** 가장 가까운 상호작용 대상(다운된 동료)에 RequestInteract. 거리는 서버가 확인 */
-	UFUNCTION(Exec)
-	void HBInteract();
-
-	/** RequestStopInteract */
-	UFUNCTION(Exec)
-	void HBStopInteract();
-
 	// TEMP(Test): 3주차 보스 처치 테스트용. Combat 무기가 보스를 맞힐 수 있게 되면 지운다.
 	/** 호스트 전용. 현재 보스(없으면 레벨의 첫 보스)에 피해. 예: HBDamageBoss 500 */
 	UFUNCTION(Exec)
