@@ -1,6 +1,7 @@
 #include "Core/HBGameState.h"
 #include "BossRush.h"
 #include "Boss/HBBossCharacter.h"
+#include "Core/HBGameRulesDataAsset.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "UnrealEngine.h"
@@ -15,6 +16,15 @@ void AHBGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(AHBGameState, RushId);
 	DOREPLIFETIME(AHBGameState, bRushCleared);
 	DOREPLIFETIME(AHBGameState, CurrentBoss);
+	DOREPLIFETIME(AHBGameState, GameRules);
+}
+
+void AHBGameState::SetGameRules(UHBGameRulesDataAsset* NewGameRules)
+{
+	if (HasAuthority())
+	{
+		GameRules = NewGameRules;
+	}
 }
 
 void AHBGameState::SetCurrentBoss(AHBBossCharacter* NewBoss)

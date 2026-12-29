@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Core/HBCharacterBase.h"
+#include "InputCoreTypes.h"
 #include "Interfaces/HBAimProvider.h"
 #include "HBPlayerCharacter.generated.h"
 
@@ -18,6 +19,9 @@ struct FInputActionValue;		// 입력 액션 값
 
 // 조준 상태가 바뀔 때 Broadcast (UI 바인딩, 모든 머신)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, bool, bIsAiming);
+
+// 상호작용 대상이 바뀔 때 Broadcast (UI 바인딩, 본인 화면에서만). 대상이 없어지면 nullptr.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInteractTargetChanged, AActor*, NewTarget);
 
 /**
  * 플레이어 캐릭터 (3인칭, 숄더뷰). 이동/시점/점프/조준/입력/카메라
@@ -57,6 +61,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "State")
 	bool IsReviving() const;
 
+	// 지금 상호작용할 수 있는 대상 (IHBInteractable 구현 액터). 없으면 nullptr. 본인 화면에서만 값이 있다.
+	UFUNCTION(BlueprintPure, Category = "Interact")
+	AActor* GetInteractTarget() const { return InteractTarget.Get(); }
+
+	// 지금 상호작용에 연결된 키 (안내 문구 표시용). 연결된 키가 없거나 본인 화면이 아니면 빈 키(IsValid가 false).
+	UFUNCTION(BlueprintPure, Category = "Interact")
+	FKey GetInteractKey() const;
+
 	// IHBAimProvider. 카메라 화면 중앙이 가리키는 지점 (본인 클라이언트에서만 실제 카메라 기준)
 	UFUNCTION(BlueprintPure, Category = "Aim")
 	virtual FVector GetAimPoint() const override;
@@ -68,6 +80,10 @@ public:
 	//
 	UPROPERTY(BlueprintAssignable, Category = "Aim")
 	FOnAimStateChanged OnAimStateChanged;
+
+	// 바인딩하기 전에 이미 잡힌 대상은 방송되지 않으므로, 바인딩한 뒤 GetInteractTarget()으로 한 번 읽는다.
+	UPROPERTY(BlueprintAssignable, Category = "Interact")
+	FOnInteractTargetChanged OnInteractTargetChanged;
 
 protected:
 	virtual void BeginPlay() override;
@@ -171,6 +187,18 @@ private:
 	void Input_ReloadStarted();
 	void Input_FireStarted();
 	void Input_FireCompleted();
+	void Input_InteractStarted();
+	void Input_InteractCompleted();
+
+	// 대상을 다시 찾아 InteractTarget에 넣고, 바뀌었으면 OnInteractTargetChanged를 방송한다. 본인 화면에서 InteractSearchInterval마다 부른다.
+	void UpdateInteractTarget();
+
+	// 상호작용 거리 안, 화면 안, 벽에 가리지 않은 대상 중 화면 중앙에 가장 가까운 것. 없으면 nullptr.
+	AActor* FindInteractTarget() const;
+
+	// 마지막으로 찾은 대상. 대상이 먼저 제거될 수 있어 약한 참조로 둔다.
+	TWeakObjectPtr<AActor> InteractTarget;
+	FTimerHandle InteractSearchTimerHandle;
 
 	// 사격 자세 유지 시간 타이머
 	FTimerHandle FireStanceTimerHandle;

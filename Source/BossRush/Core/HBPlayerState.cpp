@@ -33,6 +33,8 @@ void AHBPlayerState::SetLifeState(EHBPlayerLifeState NewState, float NewBleedOut
 
 	BleedOutEndServerTime = NewBleedOutEndServerTime;
 	LifeState = NewState;
+	// PlayerState는 기본 복제가 초당 1회라 최대 약 1초 늦게 도착한다. 소생 대상 찾기와 파티 UI가 바로 알 수 있게 즉시 보낸다.
+	ForceNetUpdate();
 	OnRep_LifeState();
 }
 

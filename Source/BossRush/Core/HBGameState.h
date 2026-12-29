@@ -6,6 +6,7 @@
 #include "HBGameState.generated.h"
 
 class AHBBossCharacter;
+class UHBGameRulesDataAsset;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRushPhaseChanged, EHBRushPhase, NewPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCurrentBossChanged, AHBBossCharacter*, NewBoss);
@@ -51,6 +52,13 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Rush")
 	FOnRushPhaseChanged OnRushPhaseChanged;
 
+	/** 서버 전용. 시작할 때 GameMode가 자기 GameRules를 넣는다 */
+	void SetGameRules(UHBGameRulesDataAsset* NewGameRules);
+
+	/** 서버와 같은 게임 규칙 (상호작용 거리 등). 클라이언트는 복제되기 전이거나 GameMode에 지정되지 않았으면 nullptr */
+	UFUNCTION(BlueprintPure, Category = "Rush")
+	const UHBGameRulesDataAsset* GetGameRules() const { return GameRules; }
+
 	/** 서버 전용. 보스 스폰·처치·러시 종료 때 GameMode가 부른다 */
 	void SetCurrentBoss(AHBBossCharacter* NewBoss);
 
@@ -71,6 +79,10 @@ protected:
 
 	UFUNCTION()
 	void OnRep_CurrentBoss();
+
+	/** 에셋 참조만 복제한다. 에셋 안의 값은 각 머신이 자기 파일에서 읽는다 */
+	UPROPERTY(Replicated, VisibleInstanceOnly, Category = "Rush")
+	TObjectPtr<UHBGameRulesDataAsset> GameRules;
 
 	UPROPERTY(ReplicatedUsing = OnRep_CurrentBoss, VisibleInstanceOnly, Category = "Rush")
 	TObjectPtr<AHBBossCharacter> CurrentBoss;

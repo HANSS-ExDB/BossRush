@@ -139,49 +139,6 @@ void AHBPlayerController::HBNextBoss()
 	}
 }
 
-// ---- TEMP(Test): 2주차 소생 테스트용. Player 파트가 IA_Interact를 연결하면 지운다. ----
-
-void AHBPlayerController::HBInteract()
-{
-	const APawn* MyPawn = GetPawn();
-	if (!MyPawn)
-	{
-		UE_LOG(LogHBRush, Warning, TEXT("HBInteract: 폰 없음"));
-		return;
-	}
-
-	// 클라이언트에서 보이는 액터 중 지금 상호작용할 수 있는 가장 가까운 것. 거리는 서버가 다시 확인한다.
-	AActor* Nearest = nullptr;
-	double NearestDistSq = TNumericLimits<double>::Max();
-	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-	{
-		const IHBInteractable* Interactable = Cast<IHBInteractable>(*It);
-		if (!Interactable || *It == MyPawn || !Interactable->CanInteract(MyPawn))
-		{
-			continue;
-		}
-		const double DistSq = FVector::DistSquared(MyPawn->GetActorLocation(), It->GetActorLocation());
-		if (DistSq < NearestDistSq)
-		{
-			NearestDistSq = DistSq;
-			Nearest = *It;
-		}
-	}
-
-	if (!Nearest)
-	{
-		UE_LOG(LogHBRush, Warning, TEXT("HBInteract: 상호작용할 대상 없음"));
-		return;
-	}
-	UE_LOG(LogHBRush, Log, TEXT("HBInteract: %s (%.0f cm)"), *Nearest->GetName(), FMath::Sqrt(NearestDistSq));
-	RequestInteract(Nearest);
-}
-
-void AHBPlayerController::HBStopInteract()
-{
-	RequestStopInteract();
-}
-
 // ---- TEMP(Test): 3주차 보스 처치 테스트용. Combat 무기가 보스를 맞힐 수 있게 되면 지운다. ----
 
 void AHBPlayerController::HBDamageBoss(float Amount)
