@@ -18,4 +18,5 @@ namespace HBGameplayTags
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Boss_Attacking);
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Boss_WeakPointExposed);
 	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Boss_Invulnerable);
+	BOSSRUSH_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(State_Boss_Staggered);	// 그로기 (약점 부위가 파괴된 뒤)
 }

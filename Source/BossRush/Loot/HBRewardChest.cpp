@@ -1,0 +1,88 @@
+#include "Loot/HBRewardChest.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/HBPlayerState.h"
+#include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Loot/HBLootFunctionLibrary.h"
+#include "Net/UnrealNetwork.h"
+
+AHBRewardChest::AHBRewardChest()
+{
+    PrimaryActorTick.bCanEverTick = false;
+    bReplicates = true;
+
+    ChestMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ChestMesh"));
+    SetRootComponent(ChestMesh);
+}
+
+void AHBRewardChest::GetLifetimeReplicatedProps(
+    TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AHBRewardChest, ClaimedPlayers);
+}
+
+bool AHBRewardChest::CanInteract(const APawn* Interactor) const
+{
+    if (!IsValid(Interactor) || !IsValid(DropTable.Get()) || RollCount <= 0)
+    {
+        return false;
+    }
+
+    // 캐릭터가 다시 생성되어도 같은 플레이어의 수령 기록을 유지한다.
+    AHBPlayerState* PS = Interactor->GetPlayerState<AHBPlayerState>();
+    return IsValid(PS) && PS->GetLifeState() == EHBPlayerLifeState::Alive
+        && !ClaimedPlayers.Contains(PS);
+}
+
+void AHBRewardChest::Interact(APawn* Interactor)
+{
+    // Core의 Server_Interact가 요청자의 폰과 상자 사이의 거리를 확인한다.
+    if (!HasAuthority() || !GetWorld() || GetWorld()->GetNetMode() == NM_Client
+        || !CanInteract(Interactor))
+    {
+        return;
+    }
+
+    APlayerController* PC = Cast<APlayerController>(Interactor->GetController());
+    if (!IsValid(PC) || PC->GetPawn() != Interactor)
+    {
+        return;
+    }
+
+    APlayerState* PS = Interactor->GetPlayerState();
+    TArray<FHBItemStack> Rewards =
+        UHBLootFunctionLibrary::RollLoot(this, DropTable.Get(), RollCount);
+
+    // 잘못된 테이블 등으로 추첨에 실패하면 다시 시도할 수 있게 한다.
+    if (Rewards.Num() != RollCount)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RewardChest: Roll failed"));
+        return;
+    }
+
+    ClaimedPlayers.Add(PS);
+    PendingRewards.Add(TWeakObjectPtr<APlayerState>(PS), MoveTemp(Rewards));
+    ForceNetUpdate();
+
+#if !UE_BUILD_SHIPPING
+    // 서버 로그에서 플레이어별로 성공 횟수만 확인한다.
+    UE_LOG(LogTemp, Log, TEXT("RewardChest: PlayerId=%d Rolls=%d"),
+        PS->GetPlayerId(), RollCount);
+    // 테스트용 안내는 추첨한 플레이어의 컨트롤러로만 보낸다.
+    for (const FHBItemStack& Item : PendingRewards.FindChecked(TWeakObjectPtr<APlayerState>(PS)))
+    {
+        PC->ClientMessage(FString::Printf(TEXT("RewardChest: %s x%d"),
+            *Item.ItemId.ToString(), Item.Count));
+    }
+#endif
+}
+
+FText AHBRewardChest::GetInteractionText(const APawn* Interactor) const
+{
+    return CanInteract(Interactor)
+        ? NSLOCTEXT("HBLoot", "OpenRewardChest", "보상 상자 열기")
+        : FText::GetEmpty();
+}

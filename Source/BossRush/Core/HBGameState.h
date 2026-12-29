@@ -5,7 +5,10 @@
 #include "Types/HBRushTypes.h"
 #include "HBGameState.generated.h"
 
+class AHBBossCharacter;
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRushPhaseChanged, EHBRushPhase, NewPhase);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCurrentBossChanged, AHBBossCharacter*, NewBoss);
 
 /** 러시 진행 상태를 모든 클라이언트에 복제한다. Setter는 AHBGameMode만 부른다. */
 UCLASS()
@@ -48,9 +51,29 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Rush")
 	FOnRushPhaseChanged OnRushPhaseChanged;
 
+	/** 서버 전용. 보스 스폰·처치·러시 종료 때 GameMode가 부른다 */
+	void SetCurrentBoss(AHBBossCharacter* NewBoss);
+
+	/** 지금 싸우는 보스. 없으면 nullptr (보스 단계 밖, 처치 뒤, 클라이언트에 보스 액터가 아직 안 옴) */
+	UFUNCTION(BlueprintPure, Category = "Rush")
+	AHBBossCharacter* GetCurrentBoss() const { return CurrentBoss; }
+
+	/**
+	 * 현재 보스가 바뀜 (모든 머신). UI는 여기서 보스 체력바를 바인딩·해제한다.
+	 * 클라이언트에서는 보스 액터가 GameState보다 늦게 도착하면 nullptr로 한 번, 도착한 뒤 보스로 한 번 더 불릴 수 있다.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Rush")
+	FOnCurrentBossChanged OnCurrentBossChanged;
+
 protected:
 	UFUNCTION()
 	void OnRep_RushPhase();
+
+	UFUNCTION()
+	void OnRep_CurrentBoss();
+
+	UPROPERTY(ReplicatedUsing = OnRep_CurrentBoss, VisibleInstanceOnly, Category = "Rush")
+	TObjectPtr<AHBBossCharacter> CurrentBoss;
 
 	UPROPERTY(ReplicatedUsing = OnRep_RushPhase, VisibleInstanceOnly, Category = "Rush")
 	EHBRushPhase RushPhase = EHBRushPhase::Hub;
