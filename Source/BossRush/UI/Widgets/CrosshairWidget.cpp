@@ -55,7 +55,8 @@ void UCrosshairWidget::SetADS(bool bInADS)
 {
     if (CrosshairRoot)
     {
-        CrosshairRoot->SetVisibility(bInADS ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+        const bool bHide = bInADS && bHideCrosshairOnADS;
+        CrosshairRoot->SetVisibility(bHide ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
     }
 }
 
