@@ -4,12 +4,16 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "Types/HBRushTypes.h"
+#include "UI/Widgets/ItemSlotWidget.h"
 #include "HUDManager.generated.h"
 
 class AGameStateBase;
 class AHBGameState;
 class AHBBossCharacter;
 class UMainHUDWidget;
+class UHUDRootWidget;
+class UHBScreenWidget;
 class UTeamStatusWidget;
 class UBossHealthBarWidget;
 class UHBHealthComponent;
@@ -19,12 +23,14 @@ class APawn;
 
 /*
 로컬 플레이어의 메인 HUD를 소유하는 HUD 클래스.
-BeginPlay에서 UMainHUDWidget을 생성해 뷰포트에 추가하고, EndPlay에서 제거한다.
+BeginPlay에서 UHUDRootWidget을 생성해 뷰포트에 추가하고, EndPlay에서 제거한다.
+(HUDRootWidgetClass가 비어 있으면 전투 HUD인 UMainHUDWidget만 직접 띄운다. 이때 결과 화면은 나오지 않는다.)
 소유 컨트롤러의 폰이 바뀔 때마다 그 폰에 다시 바인딩한다. 이전 폰의 바인딩은 해제한다.
 - 체력: AHBCharacterBase의 HealthComponent (OnHealthChanged)
 - 탄약: 폰의 UHBWeaponComponent (OnAmmoChanged)
 - 조준: AHBPlayerCharacter (OnAimStateChanged)
 보스 체력바는 AHBGameState의 현재 보스(OnCurrentBossChanged)를 따라 바인딩·해제한다.
+러시 단계(OnRushPhaseChanged)가 Result가 되면 결과 화면을 열고, 화면에 맞춰 커서와 입력 모드를 바꾼다.
 */
 UCLASS()
 class BOSSRUSH_API AHUDManager : public AHUD
@@ -134,6 +140,16 @@ public:
     void HUDTestBossBindNearest();
 #pragma endregion
 
+#pragma region Test Commands for ResultScreen
+    // ---- 결과 화면 테스트 ----
+    // 러시를 끝내지 않고 결과 화면만 띄움. 예: HUDTestResult 1 1294 2 (성공), HUDTestResult 0 788 1 (실패)
+    UFUNCTION(Exec)
+    void HUDTestResult(bool bInCleared = true, float InSeconds = 1294.0f, int32 InBossCount = 2);
+
+    UFUNCTION(Exec)
+    void HUDTestResultClose();
+#pragma endregion
+
 #pragma region Test Commands for LoadingScreen
     // ---- 로딩 화면 테스트 ----
     // 맵 이동 없이 로딩 화면만 띄움. 예: HUDTestLoading 5 L_Arena_01
@@ -148,6 +164,14 @@ protected:
     // 생성할 메인 HUD 위젯 클래스 (WBP_MainHUD 지정)
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
     TSubclassOf<UMainHUDWidget> MainHUDWidgetClass;
+
+    // 생성할 최상위 위젯 클래스 (WBP_HUDRoot 지정). 지정하면 MainHUDWidgetClass 대신 이 안의 CombatLayer를 쓴다
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+    TSubclassOf<UHUDRootWidget> HUDRootWidgetClass;
+
+    // TEMP(Draft): 결과 화면에 보여 줄 예시 보상. 실제 보상이 클라이언트로 전달되면 지운다
+    UPROPERTY(EditDefaultsOnly, Category = "UI|Result")
+    TArray<FItemSlotViewData> PreviewRewards;
 
 private:
     void CreateMainHUDWidget();
@@ -208,6 +232,20 @@ private:
     void HandleGameStateSet(AGameStateBase* InGameState);
     void BindToGameState(AHBGameState* InGameState);
 
+    // ---- 러시 단계와 결과 화면 ----
+    // 러시 단계가 바뀜 (모든 머신). 첫 보스전 시작 시각을 기억하고, Result면 결과 화면을 연다
+    UFUNCTION()
+    void HandleRushPhaseChanged(EHBRushPhase InNewPhase);
+
+    void ShowResultScreen(bool bInCleared, float InElapsedSeconds, int32 InDefeatedBossCount);
+    void CloseResultScreen();
+
+    // 열린 화면에 맞춰 마우스 커서와 입력 모드를 바꾼다 (nullptr이면 게임 입력으로 되돌림)
+    void HandleOpenScreenChanged(UHBScreenWidget* InScreen);
+
+    // 첫 보스전이 시작된 서버 시각. GameState에 러시 시작 시각이 없어 여기서 잰다. 모르면 음수
+    float RushStartServerTime = -1.0f;
+
     // 현재 보스가 바뀜 (모든 머신). 보스면 체력바 바인딩, nullptr면 해제
     UFUNCTION()
     void HandleCurrentBossChanged(AHBBossCharacter* InNewBoss);
@@ -239,4 +277,7 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UMainHUDWidget> MainHUDWidget;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UHUDRootWidget> HUDRootWidget;
 };

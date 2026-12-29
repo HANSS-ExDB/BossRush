@@ -5,6 +5,9 @@
 #include "Blueprint/UserWidget.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/Widgets/MainHUDWidget.h"
+#include "UI/Widgets/HUDRootWidget.h"
+#include "UI/Widgets/HBScreenWidget.h"
+#include "UI/Widgets/ResultScreenWidget.h"
 #include "UI/Widgets/TeamStatusWidget.h"
 #include "Core/HBCharacterBase.h"
 #include "Core/HBHealthComponent.h"
@@ -26,6 +29,22 @@ DEFINE_LOG_CATEGORY_STATIC(LogHUDManager, Log, All);
 AHUDManager::AHUDManager()
 {
     PrimaryActorTick.bCanEverTick = false;
+
+    // TEMP(Draft): 실제 보상이 연결되기 전까지 쓰는 예시 (아이콘은 StylizedFPSUI 키트)
+    auto AddPreviewReward = [this](FName InItemId, const FText& InName, EHBItemType InType, EHBItemRarity InRarity, int32 InCount, const TCHAR* InIconPath)
+    {
+        FItemSlotViewData& Item = PreviewRewards.AddDefaulted_GetRef();
+        Item.ItemId = InItemId;
+        Item.ItemName = InName;
+        Item.ItemType = InType;
+        Item.Rarity = InRarity;
+        Item.Count = InCount;
+        Item.Icon = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(FString(TEXT("/Game/External/UI/StylizedFPSUI_Lite/Textures/Icons/Flat/")) + InIconPath));
+    };
+    AddPreviewReward(TEXT("Preview_Shotgun"), NSLOCTEXT("HBResult", "PreviewShotgun", "산탄총"), EHBItemType::Weapon, EHBItemRarity::Rare, 1, TEXT("HUD_Weapons/T_Icon_HudWeapons_Shotgun.T_Icon_HudWeapons_Shotgun"));
+    AddPreviewReward(TEXT("Preview_Material"), NSLOCTEXT("HBResult", "PreviewMaterial", "강화 재료"), EHBItemType::Material, EHBItemRarity::Common, 12, TEXT("System/T_Icon_Sys_Repair.T_Icon_Sys_Repair"));
+    AddPreviewReward(TEXT("Preview_BossMaterial"), NSLOCTEXT("HBResult", "PreviewBossMaterial", "보스 재료"), EHBItemType::BossMaterial, EHBItemRarity::Rare, 3, TEXT("System/T_Icon_Sys_Settings.T_Icon_Sys_Settings"));
+    AddPreviewReward(TEXT("Preview_Mod"), NSLOCTEXT("HBResult", "PreviewMod", "이동 모드"), EHBItemType::Mod, EHBItemRarity::Epic, 1, TEXT("Skills/T_Icon_Skill_Dash.T_Icon_Skill_Dash"));
 }
 
 void AHUDManager::BeginPlay()
@@ -43,7 +62,16 @@ void AHUDManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
     UnbindBossHealth();
     StopObservingPawn();
 
-    if (MainHUDWidget)
+    if (HUDRootWidget)
+    {
+        // 화면이 열린 채 맵을 옮기면 입력이 막힌 상태가 다음 맵까지 남으므로 먼저 닫는다
+        HUDRootWidget->CloseScreen();
+        HUDRootWidget->OnOpenScreenChanged.RemoveAll(this);
+        HUDRootWidget->RemoveFromParent();
+        HUDRootWidget = nullptr;
+        MainHUDWidget = nullptr;
+    }
+    else if (MainHUDWidget)
     {
         MainHUDWidget->RemoveFromParent();
         MainHUDWidget = nullptr;
@@ -57,6 +85,18 @@ void AHUDManager::CreateMainHUDWidget()
     APlayerController* OwningPC = GetOwningPlayerController();
     if (!OwningPC || !OwningPC->IsLocalController())
     {
+        return;
+    }
+
+    if (HUDRootWidgetClass)
+    {
+        HUDRootWidget = CreateWidget<UHUDRootWidget>(OwningPC, HUDRootWidgetClass);
+        if (HUDRootWidget)
+        {
+            HUDRootWidget->OnOpenScreenChanged.AddUObject(this, &AHUDManager::HandleOpenScreenChanged);
+            HUDRootWidget->AddToViewport();
+            MainHUDWidget = HUDRootWidget->GetCombatLayer();
+        }
         return;
     }
 
@@ -448,6 +488,7 @@ void AHUDManager::StopObservingGameState()
     if (AHBGameState* OldGameState = BoundGameState.Get())
     {
         OldGameState->OnCurrentBossChanged.RemoveDynamic(this, &AHUDManager::HandleCurrentBossChanged);
+        OldGameState->OnRushPhaseChanged.RemoveDynamic(this, &AHUDManager::HandleRushPhaseChanged);
     }
     BoundGameState.Reset();
 }
@@ -472,9 +513,102 @@ void AHUDManager::BindToGameState(AHBGameState* InGameState)
 
     BoundGameState = InGameState;
     InGameState->OnCurrentBossChanged.AddUniqueDynamic(this, &AHUDManager::HandleCurrentBossChanged);
+    InGameState->OnRushPhaseChanged.AddUniqueDynamic(this, &AHUDManager::HandleRushPhaseChanged);
 
     // 이미 싸우는 중에 HUD가 생긴 경우(늦게 들어온 클라이언트 등)를 위해 현재 보스로 한 번 맞춘다
     HandleCurrentBossChanged(InGameState->GetCurrentBoss());
+    HandleRushPhaseChanged(InGameState->GetRushPhase());
+}
+
+void AHUDManager::HandleRushPhaseChanged(EHBRushPhase InNewPhase)
+{
+    const AHBGameState* HBGameState = BoundGameState.Get();
+    if (!HBGameState)
+    {
+        return;
+    }
+
+    if (InNewPhase == EHBRushPhase::Result)
+    {
+        const bool bCleared = HBGameState->IsRushCleared();
+        const float ElapsedSeconds = RushStartServerTime >= 0.0f
+            ? FMath::Max(static_cast<float>(HBGameState->GetServerWorldTimeSeconds()) - RushStartServerTime, 0.0f)
+            : -1.0f;
+        // 실패하면 현재 보스는 아직 못 잡은 보스다
+        const int32 DefeatedBossCount = HBGameState->GetCurrentBossIndex() + (bCleared ? 1 : 0);
+        ShowResultScreen(bCleared, ElapsedSeconds, DefeatedBossCount);
+        return;
+    }
+
+    CloseResultScreen();
+
+    if (InNewPhase == EHBRushPhase::Hub || InNewPhase == EHBRushPhase::Ready)
+    {
+        RushStartServerTime = -1.0f;
+    }
+    else if (InNewPhase == EHBRushPhase::Boss && HBGameState->GetCurrentBossIndex() == 0)
+    {
+        RushStartServerTime = static_cast<float>(HBGameState->GetServerWorldTimeSeconds());
+    }
+}
+
+void AHUDManager::ShowResultScreen(bool bInCleared, float InElapsedSeconds, int32 InDefeatedBossCount)
+{
+    UResultScreenWidget* ResultScreen = HUDRootWidget ? HUDRootWidget->GetResultScreen() : nullptr;
+    if (!ResultScreen)
+    {
+        UE_LOG(LogHUDManager, Warning, TEXT("%s: 결과 화면을 열 수 없습니다. HUDRootWidgetClass(WBP_HUDRoot)와 그 안의 ResultScreen을 확인하세요."), *GetName());
+        return;
+    }
+
+    FRushResultViewData Result;
+    Result.bCleared = bInCleared;
+    Result.ElapsedSeconds = InElapsedSeconds;
+    Result.DefeatedBossCount = InDefeatedBossCount;
+
+    // TEMP(Draft): 실패하면 재료만 가져가는 규칙을 예시 보상에도 맞춘다
+    TArray<FItemSlotViewData> Rewards = PreviewRewards;
+    if (!bInCleared)
+    {
+        Rewards.RemoveAll([](const FItemSlotViewData& Item)
+        {
+            return Item.ItemType != EHBItemType::Material && Item.ItemType != EHBItemType::BossMaterial;
+        });
+    }
+
+    ResultScreen->SetResult(Result, Rewards);
+    HUDRootWidget->OpenScreen(ResultScreen);
+    UE_LOG(LogHUDManager, Log, TEXT("결과 화면: %s, %.1f초, 처치한 보스 %d"), bInCleared ? TEXT("성공") : TEXT("실패"), InElapsedSeconds, InDefeatedBossCount);
+}
+
+void AHUDManager::CloseResultScreen()
+{
+    if (HUDRootWidget && HUDRootWidget->GetOpenScreen() && HUDRootWidget->GetOpenScreen() == HUDRootWidget->GetResultScreen())
+    {
+        HUDRootWidget->CloseScreen();
+    }
+}
+
+void AHUDManager::HandleOpenScreenChanged(UHBScreenWidget* InScreen)
+{
+    APlayerController* OwningPC = GetOwningPlayerController();
+    if (!OwningPC)
+    {
+        return;
+    }
+
+    const bool bShowCursor = InScreen && InScreen->WantsMouseCursor();
+    if (bShowCursor)
+    {
+        // 누르고 있던 이동·사격 키가 눌린 채로 남지 않게 한다
+        OwningPC->FlushPressedKeys();
+        OwningPC->SetInputMode(FInputModeUIOnly());
+    }
+    else
+    {
+        OwningPC->SetInputMode(FInputModeGameOnly());
+    }
+    OwningPC->SetShowMouseCursor(bShowCursor);
 }
 
 void AHUDManager::HandleCurrentBossChanged(AHBBossCharacter* InNewBoss)
@@ -690,6 +824,18 @@ void AHUDManager::HUDTestBossBindNearest()
     }
 
     BindBossHealth(Nearest->GetHealthComponent(), FText::FromString(Nearest->GetName()));
+}
+#pragma endregion
+
+#pragma region Test Commands for ResultScreen
+void AHUDManager::HUDTestResult(bool bInCleared, float InSeconds, int32 InBossCount)
+{
+    ShowResultScreen(bInCleared, InSeconds, InBossCount);
+}
+
+void AHUDManager::HUDTestResultClose()
+{
+    CloseResultScreen();
 }
 #pragma endregion
 
