@@ -41,6 +41,12 @@ AHBGameMode::AHBGameMode()
 
 void AHBGameMode::StartPlay()
 {
+	// 액터들의 BeginPlay에서도 읽을 수 있게 Super보다 먼저 넣는다.
+	if (AHBGameState* HBGameState = GetGameState<AHBGameState>())
+	{
+		HBGameState->SetGameRules(GameRules);
+	}
+
 	Super::StartPlay();
 
 	if (!GameRules)
