@@ -6,8 +6,12 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
+#include "Core/HBGameRulesDataAsset.h"
+#include "Core/HBGameState.h"
 #include "Core/HBHealthComponent.h"
+#include "Core/HBPlayerController.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/OverlapResult.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "EngineUtils.h"
@@ -15,6 +19,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "Interfaces/HBInteractable.h"
 #include "Interfaces/HBWeaponHandler.h"
 #include "Player/HBPlayerInputConfig.h"
 #include "Player/HBPlayerStatsDataAsset.h"
@@ -27,6 +32,9 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
+// 상호작용 대상을 다시 찾는 간격 (초)
+static constexpr float InteractSearchInterval = 0.1f;
+
 // Player 파트가 AimPoint를 테스트 하기 위한 Debug 코드
 // PIE -> `(콘솔창) -> hb.Player.DrawAimPoint 1 (On) / 0 (Off)
 #if ENABLE_DRAW_DEBUG
@@ -34,6 +42,11 @@ static TAutoConsoleVariable<bool> CVarDrawAimPoint(
 	TEXT("hb.Player.DrawAimPoint"),
 	false,
 	TEXT("본인 캐릭터의 조준점을 구로 표시한다."));
+
+static TAutoConsoleVariable<bool> CVarDrawInteractTarget(
+	TEXT("hb.Player.DrawInteractTarget"),
+	false,
+	TEXT("본인 캐릭터의 상호작용 대상과 안내 문구를 표시한다."));
 
 static TAutoConsoleVariable<bool> CVarLogCamera(
 	TEXT("hb.Player.LogCamera"),
@@ -147,6 +160,16 @@ void AHBPlayerCharacter::Tick(float DeltaSeconds)
 	{
 		DrawDebugSphere(GetWorld(), GetAimPoint(), 8.0f, 12, FColor::Red);
 	}
+	if (CVarDrawInteractTarget.GetValueOnGameThread())
+	{
+		AActor* Target = GetInteractTarget();
+		if (const IHBInteractable* Interactable = Cast<IHBInteractable>(Target))
+		{
+			DrawDebugSphere(GetWorld(), Target->GetActorLocation(), 40.0f, 12, FColor::Green);
+			const FString Text = FString::Printf(TEXT("[%s] %s"), *GetInteractKey().GetDisplayName().ToString(), *Interactable->GetInteractionText(this).ToString());
+			DrawDebugString(GetWorld(), Target->GetActorLocation(), Text, nullptr, FColor::Green, 0.0f);
+		}
+	}
 #endif
 }
 
@@ -222,6 +245,14 @@ void AHBPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	{
 		Input->BindAction(InputConfig->ReloadAction, ETriggerEvent::Started, this, &ThisClass::Input_ReloadStarted);
 	}
+
+	// 상호작용 (소생은 누르고 있는 동안, 보상 상자는 누를 때 한 번). 키는 IMC_Default에서만 정한다.
+	if (InputConfig->InteractAction)
+	{
+		Input->BindAction(InputConfig->InteractAction, ETriggerEvent::Started, this, &ThisClass::Input_InteractStarted);
+		Input->BindAction(InputConfig->InteractAction, ETriggerEvent::Completed, this, &ThisClass::Input_InteractCompleted);
+		Input->BindAction(InputConfig->InteractAction, ETriggerEvent::Canceled, this, &ThisClass::Input_InteractCompleted);
+	}
 }
 
 void AHBPlayerCharacter::PawnClientRestart()
@@ -235,6 +266,9 @@ void AHBPlayerCharacter::PawnClientRestart()
 	// 조준·사격 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
 	SetAiming(false);
 	EndFireStance();
+
+	// 다시 호출되면 같은 핸들의 타이머가 새로 시작되므로 겹치지 않는다. 캐릭터가 제거되면 타이머도 멈춘다.
+	GetWorldTimerManager().SetTimer(InteractSearchTimerHandle, this, &ThisClass::UpdateInteractTarget, InteractSearchInterval, true);
 
 	if (!InputConfig || !InputConfig->DefaultMappingContext)
 	{
@@ -815,4 +849,131 @@ void AHBPlayerCharacter::Input_ReloadStarted()
 	{
 		WeaponHandler->Reload();
 	}
+}
+
+void AHBPlayerCharacter::Input_InteractStarted()
+{
+	if (!CanAct())
+	{
+		return;
+	}
+
+	// 요청만 보낸다. 거리와 상태는 서버(Server_Interact)가 다시 확인하고, 소생이 시작되면 소생 태그를 켠다.
+	AHBPlayerController* PlayerController = GetController<AHBPlayerController>();
+	// 새로 찾지 않고 화면에 안내한 대상을 그대로 쓴다.
+	AActor* Target = GetInteractTarget();
+	if (PlayerController && Target)
+	{
+		PlayerController->RequestInteract(Target);
+	}
+}
+
+void AHBPlayerCharacter::Input_InteractCompleted()
+{
+	// CanAct()를 확인하지 않는다. 소생하는 중(CanAct가 false)에 키를 떼는 것이 바로 소생을 중단하는 경우다.
+	// 진행 중인 상호작용이 없으면 서버가 무시한다.
+	if (AHBPlayerController* PlayerController = GetController<AHBPlayerController>())
+	{
+		PlayerController->RequestStopInteract();
+	}
+}
+
+void AHBPlayerCharacter::UpdateInteractTarget()
+{
+	// 다운됐거나 소생하는 중이면 새로 상호작용할 수 없으므로 안내할 대상도 없다.
+	AActor* NewTarget = (IsLocallyControlled() && CanAct()) ? FindInteractTarget() : nullptr;
+
+	// 대상이 제거되면 약한 참조가 nullptr을 돌려줘 "원래 없음"과 같아 보인다. IsStale로 구분해 이때도 알린다.
+	if (InteractTarget.Get() == NewTarget && !InteractTarget.IsStale())
+	{
+		return;
+	}
+
+	InteractTarget = NewTarget;
+	UE_LOG(LogHBPlayer, Verbose, TEXT("%s: 상호작용 대상 변경 -> %s"), *GetName(), *GetNameSafe(NewTarget));
+	OnInteractTargetChanged.Broadcast(NewTarget);
+}
+
+FKey AHBPlayerCharacter::GetInteractKey() const
+{
+	const APlayerController* PlayerController = GetController<APlayerController>();
+	const ULocalPlayer* LocalPlayer = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer);
+	if (!Subsystem || !InputConfig || !InputConfig->InteractAction)
+	{
+		return EKeys::Invalid;
+	}
+
+	// 지금 적용된 매핑에서 읽으므로 IMC의 키를 바꾸면 함께 바뀐다. 여러 개면 첫 번째를 쓴다.
+	const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(InputConfig->InteractAction);
+	return Keys.IsEmpty() ? EKeys::Invalid : Keys[0];
+}
+
+AActor* AHBPlayerCharacter::FindInteractTarget() const
+{
+	// 거리는 서버와 같은 에셋에서 읽는다. 클라이언트는 접속 직후 아직 복제되지 않았을 수 있다.
+	const AHBGameState* HBGameState = GetWorld()->GetGameState<AHBGameState>();
+	const UHBGameRulesDataAsset* GameRules = HBGameState ? HBGameState->GetGameRules() : nullptr;
+	const APlayerController* PlayerController = GetController<APlayerController>();
+	if (!GameRules || !PlayerController || !PlayerController->PlayerCameraManager)
+	{
+		return nullptr;
+	}
+
+	const float MaxDistance = GameRules->MaxInteractDistance;
+	TArray<FOverlapResult> Overlaps;
+	const FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(HBInteractOverlap), false, this);
+	GetWorld()->OverlapMultiByObjectType(Overlaps, GetActorLocation(), FQuat::Identity,
+		FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects), FCollisionShape::MakeSphere(MaxDistance), OverlapParams);
+
+	// 컴포넌트마다 결과가 나오므로(캡슐, 메시) 같은 액터를 한 번만 검사한다.
+	TSet<AActor*> Candidates;
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		Candidates.Add(Overlap.GetActor());
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector ViewDirection = ViewRotation.Vector();
+
+	// 두 단위 벡터의 내적은 각도가 작을수록(화면 중앙에 가까울수록) 크다.
+	// 시작값을 화면 가장자리 각도로 두면 화면 밖의 대상은 뽑히지 않는다.
+	AActor* BestTarget = nullptr;
+	double BestDot = FMath::Cos(FMath::DegreesToRadians(PlayerController->PlayerCameraManager->GetFOVAngle() * 0.5f));
+	for (AActor* Candidate : Candidates)
+	{
+		const IHBInteractable* Interactable = Cast<IHBInteractable>(Candidate);
+		if (!Interactable || !Interactable->CanInteract(this))
+		{
+			continue;
+		}
+
+		// 구는 대상의 겉면만 닿아도 잡힌다. 서버(IsWithinInteractDistance)처럼 액터 위치 사이의 거리로 다시 확인한다.
+		if (FVector::DistSquared(GetActorLocation(), Candidate->GetActorLocation()) > FMath::Square(MaxDistance))
+		{
+			continue;
+		}
+
+		// 액터 위치가 바닥에 있는 대상(상자)도 있어 충돌 영역의 가운데를 본다.
+		const FVector TargetPoint = Candidate->GetComponentsBoundingBox().GetCenter();
+		const double Dot = FVector::DotProduct((TargetPoint - ViewLocation).GetSafeNormal(), ViewDirection);
+		if (Dot <= BestDot)
+		{
+			continue;
+		}
+
+		// 벽 너머는 제외한다. WorldStatic만 봐서 보스나 다른 동료의 몸에는 가리지 않는다.
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(HBInteractTrace), false, this);
+		TraceParams.AddIgnoredActor(Candidate);
+		if (GetWorld()->LineTraceTestByObjectType(GetPawnViewLocation(), TargetPoint, FCollisionObjectQueryParams(ECC_WorldStatic), TraceParams))
+		{
+			continue;
+		}
+
+		BestDot = Dot;
+		BestTarget = Candidate;
+	}
+	return BestTarget;
 }
