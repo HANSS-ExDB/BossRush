@@ -4,9 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
-#include "Types/HBRushTypes.h"
 #include "HUDManager.generated.h"
 
+class AGameStateBase;
+class AHBGameState;
+class AHBBossCharacter;
 class UMainHUDWidget;
 class UTeamStatusWidget;
 class UBossHealthBarWidget;
@@ -22,6 +24,7 @@ BeginPlay에서 UMainHUDWidget을 생성해 뷰포트에 추가하고, EndPlay�
 - 체력: AHBCharacterBase의 HealthComponent (OnHealthChanged)
 - 탄약: 폰의 UHBWeaponComponent (OnAmmoChanged)
 - 조준: AHBPlayerCharacter (OnAimStateChanged)
+보스 체력바는 AHBGameState의 현재 보스(OnCurrentBossChanged)를 따라 바인딩·해제한다.
 */
 UCLASS()
 class BOSSRUSH_API AHUDManager : public AHUD
@@ -39,7 +42,7 @@ public:
 
     // ---- 보스 체력바 바인딩 지점 ----
     // 보스 체력 컴포넌트에 보스 체력바를 바인딩하고 표시 (이전 보스 바인딩은 해제).
-    // GameState에 현재 보스 참조/방송이 생기면 그 핸들러에서 이 함수를 부른다
+    // 평소에는 AHBGameState::OnCurrentBossChanged 핸들러가 부른다
     UFUNCTION(BlueprintCallable, Category = "UI|Boss")
     void BindBossHealth(UHBHealthComponent* InHealthComponent, const FText& InBossName);
 
@@ -196,12 +199,34 @@ private:
     // ---- 보스 체력 바인딩 ----
     UBossHealthBarWidget* GetBossHealthPanel() const;
 
-    // 러시 단계 변경 감지 (보스 단계가 끝나면 보스 바인딩 해제). GameState가 AHBGameState가 아니면 생략
-    void StartObservingRushPhase();
-    void StopObservingRushPhase();
+    // 현재 보스 변경 감지 (AHBGameState::OnCurrentBossChanged). GameState가 아직 없으면 생길 때 시작한다.
+    // GameState가 AHBGameState가 아니면 생략 (테스트 맵에서는 HUDTestBoss* 명령으로만 확인)
+    void StartObservingGameState();
+    void StopObservingGameState();
+
+    // World의 GameState가 설정됨 (HUD가 GameState보다 먼저 생긴 클라이언트용)
+    void HandleGameStateSet(AGameStateBase* InGameState);
+    void BindToGameState(AHBGameState* InGameState);
+
+    // 현재 보스가 바뀜 (모든 머신). 보스면 체력바 바인딩, nullptr면 해제
+    UFUNCTION()
+    void HandleCurrentBossChanged(AHBBossCharacter* InNewBoss);
+
+    // 보스 데이터의 DisplayName. 비어 있으면 액터 이름
+    static FText GetBossDisplayName(const AHBBossCharacter* InBoss);
+
+    // ---- 보스 약점 노출 바인딩 ----
+    // 보스의 OnWeakPointExposedChanged에 바인딩하고 현재 노출 상태(State.Boss.WeakPointExposed)로 한 번 맞춘다
+    void BindBossWeakPoint(AHBBossCharacter* InBoss);
+    void UnbindBossWeakPoint();
 
     UFUNCTION()
-    void HandleRushPhaseChanged(EHBRushPhase InNewPhase);
+    void HandleBossWeakPointExposedChanged(bool bInExposed);
+
+    TWeakObjectPtr<AHBBossCharacter> BoundWeakPointBoss;
+
+    TWeakObjectPtr<AHBGameState> BoundGameState;
+    FDelegateHandle GameStateSetHandle;
 
     UFUNCTION()
     void HandleBossHealthChanged(float InCurrentHP, float InMaxHP);

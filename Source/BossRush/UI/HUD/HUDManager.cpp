@@ -13,6 +13,9 @@
 #include "Combat/HBWeaponComponent.h"
 #include "Player/HBPlayerCharacter.h"
 #include "UI/Widgets/BossHealthBarWidget.h"
+#include "Boss/HBBossCharacter.h"
+#include "Boss/HBBossDataAsset.h"
+#include "Types/HBGameplayTags.h"
 #include "UI/Loading/LoadingScreenSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
@@ -31,12 +34,12 @@ void AHUDManager::BeginPlay()
 
     CreateMainHUDWidget();
     StartObservingPawn();
-    StartObservingRushPhase();
+    StartObservingGameState();
 }
 
 void AHUDManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-    StopObservingRushPhase();
+    StopObservingGameState();
     UnbindBossHealth();
     StopObservingPawn();
 
@@ -416,36 +419,128 @@ UBossHealthBarWidget* AHUDManager::GetBossHealthPanel() const
     return Panel;
 }
 
-void AHUDManager::StartObservingRushPhase()
+void AHUDManager::StartObservingGameState()
 {
-    if (!MainHUDWidget)
+    UWorld* World = GetWorld();
+    if (!World || !MainHUDWidget)
     {
         return;
     }
 
-    UWorld* World = GetWorld();
-    if (AHBGameState* HBGameState = World ? World->GetGameState<AHBGameState>() : nullptr)
+    if (AGameStateBase* GameState = World->GetGameState())
     {
-        HBGameState->OnRushPhaseChanged.AddUniqueDynamic(this, &AHUDManager::HandleRushPhaseChanged);
+        HandleGameStateSet(GameState);
+        return;
     }
+
+    // 클라이언트에서 HUD가 GameState보다 먼저 생긴 경우: GameState가 설정될 때 바인딩
+    GameStateSetHandle = World->GameStateSetEvent.AddUObject(this, &AHUDManager::HandleGameStateSet);
 }
 
-void AHUDManager::StopObservingRushPhase()
+void AHUDManager::StopObservingGameState()
 {
-    UWorld* World = GetWorld();
-    if (AHBGameState* HBGameState = World ? World->GetGameState<AHBGameState>() : nullptr)
+    if (UWorld* World = GetWorld())
     {
-        HBGameState->OnRushPhaseChanged.RemoveDynamic(this, &AHUDManager::HandleRushPhaseChanged);
+        World->GameStateSetEvent.Remove(GameStateSetHandle);
     }
+    GameStateSetHandle.Reset();
+
+    if (AHBGameState* OldGameState = BoundGameState.Get())
+    {
+        OldGameState->OnCurrentBossChanged.RemoveDynamic(this, &AHUDManager::HandleCurrentBossChanged);
+    }
+    BoundGameState.Reset();
 }
 
-void AHUDManager::HandleRushPhaseChanged(EHBRushPhase InNewPhase)
+void AHUDManager::HandleGameStateSet(AGameStateBase* InGameState)
 {
-    // 보스 단계를 벗어나면 이전 보스 바는 내린다. 새 보스 바인딩은 BindBossHealth로 들어온다
-    if (InNewPhase != EHBRushPhase::Boss)
+    if (UWorld* World = GetWorld())
     {
+        World->GameStateSetEvent.Remove(GameStateSetHandle);
+    }
+    GameStateSetHandle.Reset();
+
+    BindToGameState(Cast<AHBGameState>(InGameState));
+}
+
+void AHUDManager::BindToGameState(AHBGameState* InGameState)
+{
+    if (!InGameState || BoundGameState.Get() == InGameState)
+    {
+        return;
+    }
+
+    BoundGameState = InGameState;
+    InGameState->OnCurrentBossChanged.AddUniqueDynamic(this, &AHUDManager::HandleCurrentBossChanged);
+
+    // 이미 싸우는 중에 HUD가 생긴 경우(늦게 들어온 클라이언트 등)를 위해 현재 보스로 한 번 맞춘다
+    HandleCurrentBossChanged(InGameState->GetCurrentBoss());
+}
+
+void AHUDManager::HandleCurrentBossChanged(AHBBossCharacter* InNewBoss)
+{
+    UHBHealthComponent* NewHealthComponent = InNewBoss ? InNewBoss->GetHealthComponent() : nullptr;
+    if (!NewHealthComponent)
+    {
+        // 보스 처치·러시 종료, 또는 클라이언트에 보스 액터가 아직 안 옴 (도착하면 다시 불린다)
         UnbindBossHealth();
+        return;
     }
+
+    if (BoundBossHealthComponent.Get() == NewHealthComponent)
+    {
+        return;
+    }
+
+    BindBossHealth(NewHealthComponent, GetBossDisplayName(InNewBoss));
+    BindBossWeakPoint(InNewBoss);
+}
+
+void AHUDManager::BindBossWeakPoint(AHBBossCharacter* InBoss)
+{
+    UnbindBossWeakPoint();
+
+    if (!InBoss)
+    {
+        return;
+    }
+
+    BoundWeakPointBoss = InBoss;
+    InBoss->OnWeakPointExposedChanged.AddUniqueDynamic(this, &AHUDManager::HandleBossWeakPointExposedChanged);
+
+    // 이미 약점이 열린 상태에서 바인딩된 경우를 위해 현재 태그로 맞춘다
+    SetBossWeakPointExposed(InBoss->HasStateTag(HBGameplayTags::State_Boss_WeakPointExposed));
+}
+
+void AHUDManager::UnbindBossWeakPoint()
+{
+    if (AHBBossCharacter* OldBoss = BoundWeakPointBoss.Get())
+    {
+        OldBoss->OnWeakPointExposedChanged.RemoveDynamic(this, &AHUDManager::HandleBossWeakPointExposedChanged);
+    }
+
+    BoundWeakPointBoss.Reset();
+}
+
+void AHUDManager::HandleBossWeakPointExposedChanged(bool bInExposed)
+{
+    SetBossWeakPointExposed(bInExposed);
+}
+
+FText AHUDManager::GetBossDisplayName(const AHBBossCharacter* InBoss)
+{
+    if (!InBoss)
+    {
+        return FText::GetEmpty();
+    }
+
+    const UHBBossDataAsset* BossData = InBoss->GetBossData();
+    if (BossData && !BossData->DisplayName.IsEmpty())
+    {
+        return BossData->DisplayName;
+    }
+
+    return FText::FromString(InBoss->GetName());
 }
 
 void AHUDManager::BindBossHealth(UHBHealthComponent* InHealthComponent, const FText& InBossName)
@@ -472,6 +567,8 @@ void AHUDManager::BindBossHealth(UHBHealthComponent* InHealthComponent, const FT
 
 void AHUDManager::UnbindBossHealth()
 {
+    UnbindBossWeakPoint();
+
     if (UHBHealthComponent* OldHealthComponent = BoundBossHealthComponent.Get())
     {
         OldHealthComponent->OnHealthChanged.RemoveDynamic(this, &AHUDManager::HandleBossHealthChanged);
