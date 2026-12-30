@@ -21,6 +21,7 @@
 #include "InputActionValue.h"
 #include "Interfaces/HBInteractable.h"
 #include "Interfaces/HBWeaponHandler.h"
+#include "Player/HBPlayerAnimInstance.h"
 #include "Player/HBPlayerInputConfig.h"
 #include "Player/HBPlayerStatsDataAsset.h"
 #include "DrawDebugHelpers.h"
@@ -34,6 +35,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogHBPlayer, Log, All);
 
 // 상호작용 대상을 다시 찾는 간격 (초)
 static constexpr float InteractSearchInterval = 0.1f;
+
+// 무기가 붙는 손 소켓. UHBWeaponComponent의 WeaponSocketName과 같아야 한다.
+static const FName HeldWeaponSocketName(TEXT("WeaponSocket_R"));
 
 // Player 파트가 AimPoint를 테스트 하기 위한 Debug 코드
 // PIE -> `(콘솔창) -> hb.Player.DrawAimPoint 1 (On) / 0 (Off)
@@ -360,10 +364,15 @@ void AHBPlayerCharacter::OnStateTagChanged(FGameplayTag Tag, bool bEnabled)
 	else if (Tag == HBGameplayTags::State_Player_Downed || Tag == HBGameplayTags::State_Player_Reviving)
 	{
 		// 재장전처럼 본인 화면도 서버 값을 따른다. 다운과 소생은 서버(GameMode)가 정하기 때문이다.
-		// 꺼질 때는 할 일이 없다. 막혀 있던 행동은 키를 다시 누르면 시작된다.
+		// 막혀 있던 행동은 꺼질 때 되살리지 않는다. 키를 다시 누르면 시작된다.
 		if (bEnabled)
 		{
 			StopAllActions();
+		}
+
+		if (Tag == HBGameplayTags::State_Player_Reviving)
+		{
+			SetHeldWeaponVisible(!bEnabled);
 		}
 	}
 }
@@ -392,6 +401,17 @@ bool AHBPlayerCharacter::CanAct() const
 	return !IsDowned() && !IsReviving();
 }
 
+bool AHBPlayerCharacter::CanMoveByInput() const
+{
+	if (IsReviving())
+	{
+		return false;
+	}
+
+	UHBPlayerAnimInstance* AnimInstance = Cast<UHBPlayerAnimInstance>(GetMesh()->GetAnimInstance());
+	return !AnimInstance || !AnimInstance->IsFullBodyActionPlaying();
+}
+
 void AHBPlayerCharacter::StopAllActions()
 {
 	// 다른 사람 화면에서는 할 일이 없다. 조준과 사격 자세가 꺼진 것은 서버가 태그로 복제해 준다.
@@ -409,6 +429,21 @@ void AHBPlayerCharacter::StopAllActions()
 	if (IHBWeaponHandler* WeaponHandler = GetWeaponHandler())
 	{
 		WeaponHandler->StopFire();
+	}
+}
+
+void AHBPlayerCharacter::SetHeldWeaponVisible(bool bVisible)
+{
+	// Combat 헤더를 include하지 않도록, 손 소켓에 붙은 액터를 찾아 메시만 켜고 끈다.
+	// Combat은 무기를 바꿀 때 액터의 숨김 값(SetActorHiddenInGame)을 쓰므로 서로 덮어쓰지 않는다.
+	TArray<AActor*> AttachedActors;
+	GetAttachedActors(AttachedActors);
+	for (const AActor* AttachedActor : AttachedActors)
+	{
+		if (AttachedActor->GetAttachParentSocketName() == HeldWeaponSocketName)
+		{
+			AttachedActor->GetRootComponent()->SetVisibility(bVisible, true);
+		}
 	}
 }
 
@@ -750,8 +785,8 @@ void AHBPlayerCharacter::Input_Move(const FInputActionValue& Value)
 		return;
 	}
 
-	// 소생하는 동안에는 움직이지 않는다. 다운 중에는 기어갈 수 있으므로 막지 않는다.
-	if (IsReviving())
+	// 본인 화면의 입력만 막는다. 입력이 없으면 서버도 같이 멈추므로 위치 보정이 생기지 않는다.
+	if (!CanMoveByInput())
 	{
 		return;
 	}
@@ -775,7 +810,7 @@ void AHBPlayerCharacter::Input_Look(const FInputActionValue& Value)
 void AHBPlayerCharacter::Input_JumpStarted()
 {
 	// Jump()를 부르면 키를 뗄 때까지 점프 요청이 남아, 누른 채로 소생되면 바로 뛰게 된다. 그래서 요청 자체를 막는다.
-	if (!CanAct())
+	if (!CanAct() || !CanMoveByInput())
 	{
 		return;
 	}

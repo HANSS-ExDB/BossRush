@@ -6,6 +6,12 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Player/HBPlayerCharacter.h"
 
+// ABP_HBPlayer의 전신 자세 스테이트 머신과 상태 이름. 에디터에서 이름을 바꾸면 여기도 바꿔야 한다.
+static const FName FullBodyMachineName(TEXT("FullBody"));
+static const FName NormalStateName(TEXT("Normal"));
+static const FName ProneStateName(TEXT("Prone"));
+static const FName ReviveExitStateName(TEXT("ReviveExit"));
+
 void UHBPlayerAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
@@ -18,6 +24,25 @@ void UHBPlayerAnimInstance::CacheOwnerReferences()
 	// 애님 블루프린트 편집기 미리보기에서는 주인이 캐릭터가 아니라 nullptr이 된다.
 	Character = Cast<AHBPlayerCharacter>(TryGetPawnOwner());
 	Movement = IsValid(Character) ? Character->GetCharacterMovement() : nullptr;
+}
+
+bool UHBPlayerAnimInstance::IsFullBodyActionPlaying()
+{
+	const int32 MachineIndex = GetStateMachineIndex(FullBodyMachineName);
+	if (MachineIndex == INDEX_NONE || !IsValid(Character))
+	{
+		return false;
+	}
+
+	// 움직여도 되는 상태는 다운이면 Prone(기어가기), 아니면 Normal과 ReviveExit이다. 나머지는 모두 동작 중이다.
+	// ReviveExit을 막지 않는 이유: 소생이 끝나거나 취소되면 소생하던 사람이 바로 움직일 수 있어야 한다.
+	// 태그는 캐릭터에서 바로 읽는다. 태그가 바뀌고 애님 상태가 따라오기 전의 한 프레임도 막기 위해서다.
+	const FName StateName = GetCurrentStateName(MachineIndex);
+	if (Character->IsDowned())
+	{
+		return StateName != ProneStateName;
+	}
+	return StateName != NormalStateName && StateName != ReviveExitStateName;
 }
 
 void UHBPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -50,6 +75,8 @@ void UHBPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bIsAiming = Character->IsAiming();
 	bIsInFireStance = Character->IsInFireStance();
 	bIsFalling = Movement->IsFalling();
+	bIsDowned = Character->IsDowned();
+	bIsReviving = Character->IsReviving();
 
 	// 시선 방향(GetBaseAimRotation)과 몸 방향의 차이.
 	// - 본인과 서버: 컨트롤러 회전 (카메라 방향)

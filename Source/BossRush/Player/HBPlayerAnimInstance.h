@@ -26,8 +26,12 @@ public:
 	// 매 프레임. 아래 값을 갱신한다.
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
+	// 엎드리기, 일어나기처럼 움직이면 안 되는 전신 동작을 재생 중인지. 소생을 끝내는 동작은 움직여도 되므로 뺀다.
+	// 시간 값을 따로 두지 않고 애님 그래프의 현재 상태를 읽으므로, 동작 길이나 재생 속도를 바꿔도 맞는다.
+	bool IsFullBodyActionPlaying();
+
 protected:
-	// 수평 이동 속도 (cm/s). 평상시 0 ~ 450, 조준 중 0 ~ 270.
+	// 수평 이동 속도 (cm/s). 평상시 0 ~ 450, 조준 중 0 ~ 270, 다운 중 0 ~ 120.
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	float GroundSpeed = 0.0f;
 
@@ -46,6 +50,14 @@ protected:
 	// 공중에 있는지 (점프, 낙하).
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	bool bIsFalling = false;
+
+	// 다운 상태인지. 캐릭터 IsDowned() (상태 태그 State.Player.Downed). 엎드린 전신 자세를 고르는 데 쓴다.
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
+	bool bIsDowned = false;
+
+	// 동료를 소생하는 중인지. 캐릭터 IsReviving() (상태 태그 State.Player.Reviving). 소생하는 전신 자세를 고르는 데 쓴다.
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
+	bool bIsReviving = false;
 
 	// 시선과 몸 방향의 위아래 차이 (도). 위 +, 아래 -. 에임 오프셋에서 쓴다.
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Aim")
