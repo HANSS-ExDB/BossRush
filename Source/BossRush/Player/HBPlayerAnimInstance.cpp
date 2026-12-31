@@ -73,6 +73,7 @@ void UHBPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		: 0.0f;
 
 	bIsAiming = Character->IsAiming();
+	bIsSprinting = Character->IsSprinting();
 	bIsInFireStance = Character->IsInFireStance();
 	bIsFalling = Movement->IsFalling();
 	bIsDowned = Character->IsDowned();
