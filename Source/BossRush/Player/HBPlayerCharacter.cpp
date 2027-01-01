@@ -228,6 +228,14 @@ void AHBPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		Input->BindAction(InputConfig->JumpAction, ETriggerEvent::Canceled, this, &ThisClass::Input_JumpCompleted);
 	}
 
+	// 질주 (누르고 있는 동안)
+	if (InputConfig->SprintAction)
+	{
+		Input->BindAction(InputConfig->SprintAction, ETriggerEvent::Started, this, &ThisClass::Input_SprintStarted);
+		Input->BindAction(InputConfig->SprintAction, ETriggerEvent::Completed, this, &ThisClass::Input_SprintCompleted);
+		Input->BindAction(InputConfig->SprintAction, ETriggerEvent::Canceled, this, &ThisClass::Input_SprintCompleted);
+	}
+
 	// 조준 (누르고 있는 동안)
 	if (InputConfig->AimAction)
 	{
@@ -267,7 +275,8 @@ void AHBPlayerCharacter::PawnClientRestart()
 	SetActorTickEnabled(true);
 	ResetRecoil();
 
-	// 조준·사격 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
+	// 조준·사격·질주 키를 누른 채로 다시 빙의되면 해제 입력이 오지 않을 수 있기 때문에 풀고 시작
+	StopSprint();
 	SetAiming(false);
 	EndFireStance();
 
@@ -319,6 +328,20 @@ bool AHBPlayerCharacter::IsInFireStance() const
 	}
 
 	return HasStateTag(HBGameplayTags::State_Player_FireStance);
+}
+
+bool AHBPlayerCharacter::IsSprinting() const
+{
+	// IsAiming과 같은 이유로 본인 화면은 본인 입력이 기준이다.
+	if (IsLocallyControlled())
+	{
+		if (const UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			return Movement->WantsToSprint();
+		}
+	}
+
+	return HasStateTag(HBGameplayTags::State_Player_Sprinting);
 }
 
 bool AHBPlayerCharacter::IsDowned() const
@@ -420,6 +443,7 @@ void AHBPlayerCharacter::StopAllActions()
 		return;
 	}
 
+	StopSprint();
 	SetAiming(false);
 	EndFireStance();
 	StopJumping();
@@ -468,6 +492,17 @@ bool AHBPlayerCharacter::CanAim() const
 	return true;
 }
 
+bool AHBPlayerCharacter::CanSprint() const
+{
+	if (!CanAct() || IsAiming() || IsReloading())
+	{
+		return false;
+	}
+
+	// 사격 키를 누르고 있으면 질주할 수 없다. 키를 뗀 뒤의 유지 시간(타이머가 도는 동안)은 막지 않는다.
+	return !IsInFireStance() || GetWorldTimerManager().IsTimerActive(FireStanceTimerHandle);
+}
+
 bool AHBPlayerCharacter::CanAimWhileReloading() const
 {
 	return false;
@@ -480,6 +515,12 @@ bool AHBPlayerCharacter::IsReloading() const
 
 void AHBPlayerCharacter::HandleReloadingChanged(bool bReloading)
 {
+	// 질주도 재장전이 실제로 시작될 때 멈춘다. R키를 눌러도 재장전이 시작되지 않으면 질주가 유지된다.
+	if (bReloading && IsLocallyControlled())
+	{
+		StopSprint();
+	}
+
 	// 재장전이 실제로 시작되면 조준을 푼다. 탄창이 가득 차 재장전이 시작되지 않으면 태그가 켜지지 않으므로 조준이 유지된다.
 	// 조준은 본인 입력이 기준이라 본인 화면에서만 푼다. 서버와 다른 사람 화면에는 이동 플래그와 태그로 전달된다.
 	// 재장전이 끝났을 때 조준 키를 계속 누르고 있어도 다시 조준하지 않는다. 키를 다시 눌러야 한다.
@@ -704,10 +745,11 @@ void AHBPlayerCharacter::ApplyPlayerStats()
 	// 서버, 클라이언트 모두 같은 이동속도로 적용.
 	GetCharacterMovement()->MaxWalkSpeed = PlayerStats->WalkSpeed;
 
-	// 조준 시 이동속도 배율 적용
+	// 조준·질주 시 이동속도 배율 적용
 	if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
 	{
 		Movement->AimSpeedMultiplier = PlayerStats->ADSSpeedMultiplier;
+		Movement->SprintSpeedMultiplier = PlayerStats->SprintSpeed / FMath::Max(PlayerStats->WalkSpeed, 1.0f);
 		Movement->DownedCrawlSpeed = PlayerStats->DownedCrawlSpeed;
 	}
 
@@ -771,6 +813,41 @@ void AHBPlayerCharacter::SetFireStance(bool bNewInFireStance)
 	SetStateTag(HBGameplayTags::State_Player_FireStance, bNewInFireStance && CanAct());
 }
 
+void AHBPlayerCharacter::SetSprinting(bool bNewIsSprinting)
+{
+	// 흐름은 SetAiming과 같다. 질주는 몸 방향이나 카메라를 바꾸지 않으므로 화면에 따로 반영할 것이 없다.
+	if (IsLocallyControlled())
+	{
+		if (UHBPlayerMovementComponent* Movement = Cast<UHBPlayerMovementComponent>(GetCharacterMovement()))
+		{
+			Movement->SetWantsToSprint(bNewIsSprinting);
+		}
+	}
+
+	// 태그는 서버만 바꾼다. 다운·소생 중에 켜지 않는 이유는 SetAiming과 같다.
+	if (HasAuthority())
+	{
+		SetStateTag(HBGameplayTags::State_Player_Sprinting, bNewIsSprinting && CanAct());
+	}
+}
+
+void AHBPlayerCharacter::UpdateSprint()
+{
+	// 이동 입력이 있을 때만 질주한다. 다운·소생 동작 중에는 Input_Move가 입력을 막으므로 여기서도 걸러진다.
+	const bool bHasMoveInput = !GetPendingMovementInputVector().IsNearlyZero();
+
+	// 질주는 땅에서만 시작한다. 이미 질주 중이면 점프해도 유지한다.
+	const bool bCanStartHere = IsSprinting() || GetCharacterMovement()->IsMovingOnGround();
+
+	SetSprinting(bSprintRequested && bHasMoveInput && bCanStartHere && CanSprint());
+}
+
+void AHBPlayerCharacter::StopSprint()
+{
+	bSprintRequested = false;
+	SetSprinting(false);
+}
+
 void AHBPlayerCharacter::EndFireStance()
 {
 	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
@@ -822,12 +899,32 @@ void AHBPlayerCharacter::Input_JumpCompleted()
 	StopJumping();
 }
 
+void AHBPlayerCharacter::Input_SprintStarted()
+{
+	// 조준·사격·재장전 중에 누른 키는 무시한다. 그 행동이 끝난 뒤 다시 눌러야 한다.
+	if (!CanSprint())
+	{
+		return;
+	}
+
+	// 사격 키를 뗀 뒤 유지 시간이 남아 있으면 바로 끝내, 기다리지 않고 질주한다.
+	EndFireStance();
+	bSprintRequested = true;
+}
+
+void AHBPlayerCharacter::Input_SprintCompleted()
+{
+	// 실제 질주는 다음 이동 직전에 UpdateSprint가 멈춘다.
+	bSprintRequested = false;
+}
+
 void AHBPlayerCharacter::Input_AimStarted()
 {
 	if (!CanAim())
 	{
 		return;
 	}
+	StopSprint();
 	SetAiming(true);
 }
 
@@ -842,6 +939,8 @@ void AHBPlayerCharacter::Input_FireStarted()
 	{
 		return;
 	}
+
+	StopSprint();
 
 	// 유지 시간 안에 다시 쏘면 사격 자세를 이어 간다.
 	GetWorldTimerManager().ClearTimer(FireStanceTimerHandle);
