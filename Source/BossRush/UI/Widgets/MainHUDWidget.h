@@ -12,10 +12,11 @@ class UTeamStatusWidget;
 class UBossHealthBarWidget;
 class UPlayerHealthWidget;
 class UAmmoWidget;
+class UInteractPromptWidget;
 
 /*
 메인 HUD 위젯 베이스 클래스. (WBP_MainHUD의 부모)
-전투 중 항상 떠 있는 HUD 묶음. 체력·탄약·크로스헤어·팀원·보스 체력바 부품을 자식으로 포함하고,
+전투 중 항상 떠 있는 HUD 묶음. 체력·탄약·크로스헤어·팀원·보스 체력바·상호작용 안내 부품을 자식으로 포함하고,
 Update/Set/Show 함수로 받은 값을 해당 부품에 넘긴다. 화면 전체 피격 표시만 직접 그린다.
 WBP에서 아래 BindWidget 멤버와 같은 이름의 위젯을 배치하면 C++ 포인터에 자동으로 연결된다.
 Tick 폴링은 하지 않는다.
@@ -54,6 +55,13 @@ public:
     UFUNCTION(BlueprintCallable, Category = "HUD|Hit")
     void ShowDamageIndicator();
 
+    // 상호작용 안내 문구 표시. InteractPromptPanel에 넘긴다
+    UFUNCTION(BlueprintCallable, Category = "HUD|Interact")
+    void ShowInteractPrompt(const FText& InKeyText, const FText& InPromptText);
+
+    UFUNCTION(BlueprintCallable, Category = "HUD|Interact")
+    void HideInteractPrompt();
+
     UFUNCTION(BlueprintPure, Category = "HUD|Health")
     UPlayerHealthWidget* GetPlayerHealthPanel() const
     {
@@ -86,6 +94,13 @@ public:
         return BossHealthPanel;
     }
 
+    // 상호작용 안내 문구 (WBP에 InteractPromptPanel이 없으면 nullptr)
+    UFUNCTION(BlueprintPure, Category = "HUD|Interact")
+    UInteractPromptWidget* GetInteractPromptPanel() const
+    {
+        return InteractPromptPanel;
+    }
+
 protected:
     virtual void NativeConstruct() override;
     virtual void NativeDestruct() override;
@@ -113,6 +128,10 @@ protected:
     // WBP_BossHealthBar 인스턴스를 이 이름으로 배치 (없어도 동작)
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UBossHealthBarWidget> BossHealthPanel;
+
+    // WBP_InteractPrompt 인스턴스를 이 이름으로 배치 (없어도 동작)
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UInteractPromptWidget> InteractPromptPanel;
 
     // 피격 표시가 불투명(1)에서 투명(0)까지 사라지는 시간 (초)
     UPROPERTY(EditDefaultsOnly, Category = "HUD|Hit")
