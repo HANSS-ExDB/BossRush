@@ -24,7 +24,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAimStateChanged, bool, bIsAiming)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInteractTargetChanged, AActor*, NewTarget);
 
 /**
- * 플레이어 캐릭터 (3인칭, 숄더뷰). 이동/시점/점프/조준/입력/카메라
+ * 플레이어 캐릭터 (3인칭, 숄더뷰). 이동/시점/점프/질주/조준/입력/카메라
  * 각 수치는 DA_Player_Default가 관리.
  */
 UCLASS()
@@ -33,7 +33,7 @@ class BOSSRUSH_API AHBPlayerCharacter : public AHBCharacterBase, public IHBAimPr
 	GENERATED_BODY()
 
 private:
-	// 서버에서 이동 플래그로 SetAiming, SetFireStance 함수를 호출해 상태를 바꾸기 위해 friend 선언
+	// 서버에서 이동 플래그로 SetAiming, SetFireStance, SetSprinting을, 본인 화면에서 UpdateSprint를 호출하기 위해 friend 선언
 	friend class UHBPlayerMovementComponent;
 
 public:
@@ -52,6 +52,11 @@ public:
 	// 실제로 총알이 나갔는지와는 다르다. IsAiming처럼 본인 클라이언트에서는 본인 입력이 기준이다.
 	UFUNCTION(BlueprintPure, Category = "Aim")
 	bool IsInFireStance() const;
+
+	// 질주 중인지. 상태 태그 State.Player.Sprinting. 키만 누르고 멈춰 있으면 false.
+	// IsAiming처럼 본인 클라이언트에서는 본인 입력이 기준이다.
+	UFUNCTION(BlueprintPure, Category = "Movement")
+	bool IsSprinting() const;
 
 	// 다운 상태인지. 상태 태그 State.Player.Downed (Core가 서버에서 켜고 끈다).
 	UFUNCTION(BlueprintPure, Category = "State")
@@ -135,13 +140,22 @@ private:
 	// 사격 키를 뗀 뒤 유지 시간이 지나면 사격 자세를 끝낸다 (본인 화면의 타이머).
 	void EndFireStance();
 
+	// 질주 변경. SetAiming과 같은 구조로, 이동 플래그(FLAG_Custom_1)로 서버에 간다.
+	void SetSprinting(bool bNewIsSprinting);
+
+	// 질주 요청(bSprintRequested)과 조건을 보고 실제 질주 여부를 정한다. 본인 화면에서 이동 컴포넌트가 매 이동 직전에 부른다.
+	void UpdateSprint();
+
+	// 질주를 멈추고 요청도 지운다. 키를 계속 누르고 있어도 다시 켜지지 않고, 다시 눌러야 한다.
+	void StopSprint();
+
 	// 조준 중이거나 사격 자세면 몸이 카메라 방향을, 아니면 이동 방향을 보게 한다.
 	void UpdateFacingMode();
 
 	// 조준·사격·재장전·점프를 할 수 있는 상태인지. 다운됐거나 동료를 소생하는 중이면 false.
 	bool CanAct() const;
 
-	// 다운되거나 소생을 시작할 때, 하고 있던 조준·사격·점프를 모두 멈춘다.
+	// 다운되거나 소생을 시작할 때, 하고 있던 조준·사격·질주·점프를 모두 멈춘다.
 	void StopAllActions();
 
 	// 손에 든 무기의 메시를 보이거나 숨긴다. 소생하는 동작은 빈손이라 그동안 숨긴다.
@@ -155,6 +169,10 @@ private:
 	// 지금 조준을 시작하거나 유지해도 되는지. 조준 가능 조건은 이 함수 한 곳에서만 판단한다.
 	bool CanAim() const;
 
+	// 지금 질주를 요청하거나 유지해도 되는지. 행동 조건(다운·소생·조준·사격·재장전)은 이 함수에서만 판단한다.
+	// 이동 입력과 땅 조건은 UpdateSprint가 따로 본다. 거짓이어도 요청은 남아, 다시 움직이거나 착지하면 질주한다.
+	bool CanSprint() const;
+
 	// 재장전 중에도 조준을 유지할 수 있는지. 기준은 "재장전하면 조준 해제"라 지금은 항상 false.
 	// 나중에 업그레이드·모드로 조준 유지를 넣을 때 이 함수만 바꾼다.
 	bool CanAimWhileReloading() const;
@@ -162,7 +180,7 @@ private:
 	// 재장전 중인지. 상태 태그 State.Player.Reloading (Combat이 서버에서 켜고 끈다).
 	bool IsReloading() const;
 
-	// 재장전 태그가 켜지거나 꺼졌을 때. 조준을 풀고 재장전 동작을 재생하거나 멈춘다.
+	// 재장전 태그가 켜지거나 꺼졌을 때. 조준과 질주를 풀고 재장전 동작을 재생하거나 멈춘다.
 	void HandleReloadingChanged(bool bReloading);
 
 	// 캐릭터에 붙은 무기 컴포넌트를 인터페이스로 찾는다. 없으면 nullptr.
@@ -190,6 +208,8 @@ private:
 	void Input_Look(const FInputActionValue& Value);
 	void Input_JumpStarted();
 	void Input_JumpCompleted();
+	void Input_SprintStarted();
+	void Input_SprintCompleted();
 	void Input_AimStarted();
 	void Input_AimCompleted();
 	void Input_ReloadStarted();
@@ -207,6 +227,10 @@ private:
 	// 마지막으로 찾은 대상. 대상이 먼저 제거될 수 있어 약한 참조로 둔다.
 	TWeakObjectPtr<AActor> InteractTarget;
 	FTimerHandle InteractSearchTimerHandle;
+
+	// 플레이어가 질주하고 싶은지 (본인 화면에서만 쓴다). 실제 질주 여부는 UpdateSprint가 정한다.
+	// 입력 함수는 이 값만 바꾼다. 토글 방식을 넣을 때는 Input_SprintStarted, Input_SprintCompleted만 고치면 된다.
+	bool bSprintRequested = false;
 
 	// 사격 자세 유지 시간 타이머
 	FTimerHandle FireStanceTimerHandle;

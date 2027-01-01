@@ -31,7 +31,7 @@ public:
 	bool IsFullBodyActionPlaying();
 
 protected:
-	// 수평 이동 속도 (cm/s). 평상시 0 ~ 450, 조준 중 0 ~ 270, 다운 중 0 ~ 120.
+	// 수평 이동 속도 (cm/s). 평상시 0 ~ 450, 질주 중 0 ~ 650, 조준 중 0 ~ 270, 다운 중 0 ~ 120.
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	float GroundSpeed = 0.0f;
 
@@ -42,6 +42,10 @@ protected:
 	// 조준 중인지. 캐릭터 IsAiming() (상태 태그 State.Player.Aiming).
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
 	bool bIsAiming = false;
+
+	// 질주 중인지. 캐릭터 IsSprinting() (상태 태그 State.Player.Sprinting).
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")
+	bool bIsSprinting = false;
 
 	// 사격 자세인지. 캐릭터 IsInFireStance() (상태 태그 State.Player.FireStance). 조준하지 않고 쏠 때 옆·뒤로 뛰는 동작을 고르는 데 쓴다.
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Locomotion")

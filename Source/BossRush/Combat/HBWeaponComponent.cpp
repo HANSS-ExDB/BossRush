@@ -15,11 +15,12 @@
 #include "GameFramework/Pawn.h"
 #include "Interfaces/HBAimProvider.h"  // AddRecoil
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
+#include "Loot/HBStatComponent.h"      // GetFinalStat(ReloadSpeed)
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "TimerManager.h"
 #include "Types/HBCombatTypes.h"       // FHBDamageInfo, EHBHitZone, EHBDamageType, HBCollision
-#include "Types/HBGameplayTags.h"      // State.Player.Reloading, State.Player.Downed
+#include "Types/HBGameplayTags.h"      // State.Player.Reloading, Downed, Aiming
 
 DEFINE_LOG_CATEGORY_STATIC(LogHBWeapon, Log, All);
 
@@ -36,10 +37,8 @@ namespace HBWeaponComponentPrivate
 	constexpr float PointBlankTraceDistance = 15.0f;
 
 	
-	//총구 트레이스를 조준점보다 이만큼(cm) 더 연장한다.
-	// 조준점이 표면 위의 점이라 정확히 그 지점에서 끝나면 부동소수 오차로 표면을 놓칠 수 있기 때문이다.
-	// 벽 두께보다 충분히 작아야 벽 너머를 맞히지 않는다.
-	constexpr float AimPointTraceExtension = 2.0f;
+	// 이 속도(cm/s)보다 빠르면 이동 중으로 보고 탄퍼짐을 늘린다.
+	constexpr float MovingSpeedThreshold = 10.0f;
 
 	// 재장전 중 취소와 완료를 확인하는 간격(초).
 	constexpr float ReloadCheckInterval = 0.1f;
@@ -239,7 +238,10 @@ void UHBWeaponComponent::ServerReload_Implementation()
 
 	StopAutomaticFire();
 
-	const float ReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	// 재장전 시간 = 무기의 ReloadTime ÷ 최종 ReloadSpeed. 예: 2.2초 ÷ 1.1 = 2초
+	const float BaseReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	const float ReloadSpeed = GetFinalReloadSpeed();
+	const float ReloadTime = BaseReloadTime / ReloadSpeed;
 	ReloadEndTime = World->GetTimeSeconds() + ReloadTime;
 
 	Character->SetStateTag(HBGameplayTags::State_Player_Reloading, true);
@@ -250,7 +252,26 @@ void UHBWeaponComponent::ServerReload_Implementation()
 		HBWeaponComponentPrivate::ReloadCheckInterval,
 		true);
 
-	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.1f s)."), *EquippedWeapon->GetName(), ReloadTime);
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.2f s, ReloadSpeed %.2f)."), *EquippedWeapon->GetName(), ReloadTime, ReloadSpeed);
+}
+
+float UHBWeaponComponent::GetFinalReloadSpeed() const
+{
+	const AActor* Owner = GetOwner();
+	const UHBStatComponent* StatComponent = Owner ? Owner->FindComponentByClass<UHBStatComponent>() : nullptr;
+	if (StatComponent == nullptr)
+	{
+		return 1.0f;
+	}
+
+	const float ReloadSpeed = StatComponent->GetFinalStat(EHBStat::ReloadSpeed);
+	if (!FMath::IsFinite(ReloadSpeed) || ReloadSpeed <= UE_KINDA_SMALL_NUMBER)
+	{
+		UE_LOG(LogHBWeapon, Warning, TEXT("GetFinalReloadSpeed: Invalid ReloadSpeed %.2f on %s. Using 1.0."), ReloadSpeed, *Owner->GetName());
+		return 1.0f;
+	}
+
+	return ReloadSpeed;
 }
 
 void UHBWeaponComponent::UpdateReload()
@@ -558,107 +579,144 @@ void UHBWeaponComponent::PerformServerSingleShot()
 		return;
 	}
 
-	// ---- 6. 2차 사격 트레이스: 경로가 안전할 때만 총구 기준으로 실제 피격을 확인한다 ----
+	// ---- 6. 총구에서 쏠 방향과 거리를 정한다 ----
 	const FVector MuzzleToAim = AimPoint - MuzzleLocation; // 총구에서 조준점까지의 벡터
 	const float DistanceToAim = MuzzleToAim.Size();        // 총구에서 조준점까지의 거리
 
-	FHitResult ShotHit;
-	bool bShotHit = false;                 // 실제로 총구에서 쏜 트레이스가 맞았는지 여부
-	bool bShotBlocked = false;             // 총구에서 쏜 트레이스가 막혀서 맞지 못했는지 여부
-	FVector ShotTraceEnd = MuzzleLocation; // 총구에서 쏜 트레이스의 끝점. 맞았으면 피격 지점, 안 맞았으면 끝점 그대로.
-
+	FVector ShotDirection = ViewDirection;
+	float ShotTraceLength = EffectiveRange;
 	if (DistanceToAim <= MuzzleOverlapTolerance)
 	{
-		// 밀착 사격: 총구와 조준점이 거의 겹쳐 총구 → 조준점 방향을 구할 수 없다.
-		// 카메라 결과를 그대로 쓰지 않고, 총구에서 카메라 방향으로 짧게 실제 트레이스해 대상을 확정한다.
-		const float PointBlankLength = FMath::Min(PointBlankTraceDistance, EffectiveRange);
-		// 총구에서 카메라 방향으로 PointBlankLength만큼 연장한 지점을 트레이스 끝점으로 삼는다.
-		ShotTraceEnd = MuzzleLocation + ViewDirection * PointBlankLength;
-
-		// 총구가 대상 콜리전 안쪽에서 시작하면 라인 트레이스가 그 대상을 맞히지 못한다.
-		// 이 경우 빗맞음으로 처리되며, 피해를 주지 않는 쪽으로 안전하게 실패한다.
-		bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
+		// 밀착 사격: 총구와 조준점이 거의 겹쳐 방향을 구할 수 없으므로, 카메라 방향으로 짧게 쏜다.
+		// 총구가 대상 콜리전 안쪽에서 시작하면 맞히지 못한다. 피해를 주지 않는 쪽으로 안전하게 실패한다.
+		ShotTraceLength = FMath::Min(PointBlankTraceDistance, EffectiveRange);
 	}
 	else
 	{
-		// 총구와 조준점이 충분히 떨어져 있어 총구 → 조준점 방향을 구할 수 있다.
-		const FVector ShotDirection = MuzzleToAim / DistanceToAim; 
+		ShotDirection = MuzzleToAim / DistanceToAim;
 
-		// 총구 → 조준점 방향과 카메라 → 조준점 방향이 반대이면, 총구가 이미 조준한 표면을 지나 파고든 상황이다.
+		// 조준점이 총구 뒤쪽이면 총구가 이미 조준한 표면을 지나 파고든 상황이다.
+		// 다른 방향으로 대신 쏘면 벽 너머를 맞힐 수 있으므로 발사가 막힌 것으로 처리한다.
 		if (FVector::DotProduct(ShotDirection, ViewDirection) <= 0.0f)
 		{
-			// 조준점이 총구 뒤쪽에 있다. 총구가 이미 조준한 표면을 지나 파고든 상황이므로
-			// 발사가 막힌 것으로 처리한다. 다른 방향으로 대체 발사하면 벽 너머를 맞힐 수 있다.
-			bShotBlocked = true;
 			UE_LOG(LogHBWeapon, Verbose, TEXT("PerformServerSingleShot: Aim point is behind the muzzle. Shot blocked."));
-		}
-		else
-		{
-			// 조준점까지의 거리와 유효 사거리 중 짧은 쪽에서 끝낸다.
-			const float ShotTraceLength = FMath::Min(DistanceToAim + AimPointTraceExtension, EffectiveRange);
-			// 총구 → 조준점 방향으로 ShotTraceLength만큼 연장한 지점을 트레이스 끝점으로 삼는다.
-			ShotTraceEnd = MuzzleLocation + ShotDirection * ShotTraceLength;
-
-			// 총구에서 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한다.
-			bShotHit = World->LineTraceSingleByChannel(ShotHit, MuzzleLocation, ShotTraceEnd, HBCollision::WeaponTrace, TraceParams);
+#if ENABLE_DRAW_DEBUG
+			if (bDrawDebugTraces)
+			{
+				// 파란선: 카메라 조준 트레이스, 자홍점: 막힌 총구
+				DrawDebugLine(World, ViewLocation, AimPoint, FColor::Blue, false, DebugDrawDuration, 0, 0.5f);
+				DrawDebugPoint(World, MuzzleLocation, 12.0f, FColor::Magenta, false, DebugDrawDuration);
+			}
+#endif
+			return;
 		}
 	}
 
 #if ENABLE_DRAW_DEBUG
 	if (bDrawDebugTraces)
 	{
-		// 파란선: 카메라 조준 트레이스, 빨간선: 총구 사격 트레이스, 노란점: 실제 피격 지점, 자홍점: 막힌 총구
+		// 파란선: 카메라 조준 트레이스
 		DrawDebugLine(World, ViewLocation, AimPoint, FColor::Blue, false, DebugDrawDuration, 0, 0.5f);
+	}
+#endif
 
-		if (bShotBlocked)
+	// ---- 7. 펠릿을 탄퍼짐 안에서 무작위 방향으로 쏜다. 샷건이 아니면 펠릿은 1개다 ----
+	const int32 PelletCount = FMath::Max(WeaponData->PelletsPerShot, 1);
+	const float SpreadAngle = GetCurrentSpreadAngle();
+	const float SpreadRadians = FMath::DegreesToRadians(SpreadAngle);
+
+	int32 HitCount = 0;
+	for (int32 PelletIndex = 0; PelletIndex < PelletCount; ++PelletIndex)
+	{
+		// VRandCone은 ShotDirection에서 최대 SpreadRadians만큼 벗어난 방향을 고른다.
+		const FVector PelletDirection = FMath::VRandCone(ShotDirection, SpreadRadians);
+		if (FirePellet(*WeaponData, MuzzleLocation, PelletDirection, ShotTraceLength, TraceParams))
 		{
-			// 자홍점: 막힌 총구
-			DrawDebugPoint(World, MuzzleLocation, 12.0f, FColor::Magenta, false, DebugDrawDuration);
+			++HitCount;
 		}
-		else
-		{
-			// 총구 → 조준점 방향으로 실제 트레이스를 쏴서 맞은 대상을 확인한 경우
-			const FVector ShotLineEnd = bShotHit ? FVector(ShotHit.ImpactPoint) : ShotTraceEnd; 
-			// 빨간선: 총구 사격 트레이스
-			DrawDebugLine(World, MuzzleLocation, ShotLineEnd, FColor::Red, false, DebugDrawDuration, 0, 1.0f);
+	}
 
-			if (bShotHit)
-			{
-				// 노란점: 실제 피격 지점
-				DrawDebugPoint(World, ShotHit.ImpactPoint, 12.0f, FColor::Yellow, false, DebugDrawDuration);
-			}
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Shot: %s, Pellets %d, Spread %.2f deg, Damaged %d."),
+		*WeaponData->WeaponId.ToString(), PelletCount, SpreadAngle, HitCount);
+}
+
+bool UHBWeaponComponent::FirePellet(const UHBWeaponDataAsset& WeaponData, const FVector& MuzzleLocation, const FVector& Direction, float TraceLength, const FCollisionQueryParams& TraceParams)
+{
+	using namespace HBWeaponComponentPrivate;
+
+	UWorld* World = GetWorld();
+	if (World == nullptr)
+	{
+		return false;
+	}
+
+	const FVector TraceEnd = MuzzleLocation + Direction * TraceLength;
+	FHitResult Hit;
+	const bool bHit = World->LineTraceSingleByChannel(Hit, MuzzleLocation, TraceEnd, HBCollision::WeaponTrace, TraceParams);
+
+#if ENABLE_DRAW_DEBUG
+	if (bDrawDebugTraces)
+	{
+		// 빨간선: 총구 사격 트레이스, 노란점: 실제 피격 지점
+		DrawDebugLine(World, MuzzleLocation, bHit ? FVector(Hit.ImpactPoint) : TraceEnd, FColor::Red, false, DebugDrawDuration, 0, 1.0f);
+		if (bHit)
+		{
+			DrawDebugPoint(World, Hit.ImpactPoint, 12.0f, FColor::Yellow, false, DebugDrawDuration);
 		}
 	}
 #endif
 
-	if (bShotBlocked || !bShotHit)
+	if (!bHit)
 	{
-		return; // 발사가 막혔거나 빗맞음
+		return false; // 빗맞음
 	}
 
-	// ---- 7. 맞은 대상이 피해를 받을 수 있는지 확인 ----
-	AActor* HitActor = ShotHit.GetActor();
+	AActor* HitActor = Hit.GetActor();
 	if (!IsValid(HitActor))
 	{
-		return;
+		return false;
 	}
 
-	// 맞은 대상이 IHBDamageable 인터페이스를 구현했는지 확인한다.
 	IHBDamageable* Damageable = Cast<IHBDamageable>(HitActor);
 	if (Damageable == nullptr)
 	{
-		return; // 벽, 바닥 등 피해를 받지 않는 대상
+		return false; // 벽, 바닥 등 피해를 받지 않는 대상
 	}
 
-	// ---- 8. 피해 정보를 채워 전달한다. 부위 배율은 곱하지 않는다 ----
+	// BaseDamage는 펠릿 하나의 피해다. 부위 배율은 받는 쪽에서 곱하므로 여기서 곱하지 않는다.
 	FHBDamageInfo DamageInfo;
-	DamageInfo.BaseDamage = BaseDamage;
-	DamageInfo.HitZone = ResolveHitZone(ShotHit);
-	DamageInfo.DamageType = WeaponData->DamageType;
+	DamageInfo.BaseDamage = WeaponData.BaseDamage;
+	DamageInfo.HitZone = ResolveHitZone(Hit);
+	DamageInfo.DamageType = WeaponData.DamageType;
 	DamageInfo.DamageCauser = EquippedWeapon;               // 직접 피해 원인은 무기 액터
 	DamageInfo.InstigatorController = GetOwnerController(); // 피해를 일으킨 플레이어의 컨트롤러
 
 	Damageable->ApplyDamage(DamageInfo);
+	return true;
+}
+
+float UHBWeaponComponent::GetCurrentSpreadAngle() const
+{
+	const UHBWeaponDataAsset* WeaponData = IsValid(EquippedWeapon) ? EquippedWeapon->WeaponDataAsset.Get() : nullptr;
+	const AActor* Owner = GetOwner();
+	if (!IsValid(WeaponData) || !IsValid(Owner))
+	{
+		return 0.0f;
+	}
+
+	float SpreadAngle = WeaponData->BaseSpreadAngle;
+	if (Owner->GetVelocity().Size() > HBWeaponComponentPrivate::MovingSpeedThreshold)
+	{
+		SpreadAngle *= WeaponData->MovingSpreadMultiplier;
+	}
+
+	const AHBCharacterBase* Character = Cast<AHBCharacterBase>(Owner);
+	if (Character && Character->HasStateTag(HBGameplayTags::State_Player_Aiming))
+	{
+		SpreadAngle *= WeaponData->ADSSpreadMultiplier;
+	}
+
+	return FMath::Clamp(SpreadAngle, 0.0f, 45.0f);
 }
 
 bool UHBWeaponComponent::TryGetAimViewPoint(FVector& OutViewLocation, FRotator& OutViewRotation) const
