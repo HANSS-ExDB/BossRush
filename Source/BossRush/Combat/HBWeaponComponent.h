@@ -74,6 +74,13 @@ public:
 	virtual bool IsReloading() const override;
 
 	/**
+	 * 지금 쏘면 적용되는 탄퍼짐(도). 조준 방향에서 벗어날 수 있는 최대 각도다. 장착한 무기가 없으면 0이다.
+	 * 이동 중이면 MovingSpreadMultiplier, 조준 중이면 ADSSpreadMultiplier를 곱한다. HUD 조준선에도 쓸 수 있다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Weapon")
+	float GetCurrentSpreadAngle() const;
+
+	/**
 	 * 한 발을 쐈을 때 호스트와 모든 클라이언트에서 불린다. 연출용이며 피해 판정에는 쓰지 않는다.
 	 * 빗나가거나 총구가 벽에 막혀 총알이 나가지 않은 경우에도 불린다.
 	 */
@@ -137,6 +144,9 @@ protected:
 private:
 	// 서버에서 실제 한 발을 판정하고 피해를 전달한다.
 	void PerformServerSingleShot();
+
+	// 서버 전용. 총구에서 펠릿 하나를 쏴 맞은 대상에게 피해를 전달한다. 피해를 줬으면 true를 반환한다.
+	bool FirePellet(const UHBWeaponDataAsset& WeaponData, const FVector& MuzzleLocation, const FVector& Direction, float TraceLength, const FCollisionQueryParams& TraceParams);
 
 	// 서버 전용. 무기 데이터로 한 발의 반동을 계산해 쏜 플레이어에게 보낸다.
 	void SendRecoil(const UHBWeaponDataAsset& WeaponData);
