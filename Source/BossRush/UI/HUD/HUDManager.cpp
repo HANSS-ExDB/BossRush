@@ -15,6 +15,7 @@
 #include "Combat/HBWeaponActor.h"
 #include "Combat/HBWeaponComponent.h"
 #include "Player/HBPlayerCharacter.h"
+#include "Interfaces/HBInteractable.h"
 #include "UI/Widgets/BossHealthBarWidget.h"
 #include "Boss/HBBossCharacter.h"
 #include "Boss/HBBossDataAsset.h"
@@ -147,6 +148,7 @@ void AHUDManager::BindToPawn(APawn* InPawn)
     BindHealthToPawn(InPawn);
     BindWeaponToPawn(InPawn);
     BindAimToPawn(InPawn);
+    BindInteractToPawn(InPawn);
 }
 
 void AHUDManager::UnbindFromPawn()
@@ -154,6 +156,7 @@ void AHUDManager::UnbindFromPawn()
     UnbindHealth();
     UnbindWeapon();
     UnbindAim();
+    UnbindInteract();
 }
 
 void AHUDManager::BindWeaponToPawn(APawn* InPawn)
@@ -251,6 +254,66 @@ void AHUDManager::HandleAimStateChanged(bool bInIsAiming)
     {
         MainHUDWidget->SetADS(bInIsAiming);
     }
+}
+
+void AHUDManager::BindInteractToPawn(APawn* InPawn)
+{
+    AHBPlayerCharacter* NewCharacter = Cast<AHBPlayerCharacter>(InPawn);
+
+    // 이전 캐릭터가 이미 파괴됐으면 약한 참조가 nullptr이라, 새 폰이 있을 때만 같은 대상인지 비교한다
+    if (NewCharacter && BoundInteractCharacter.Get() == NewCharacter)
+    {
+        return;
+    }
+
+    UnbindInteract();
+
+    if (!NewCharacter)
+    {
+        return;
+    }
+
+    BoundInteractCharacter = NewCharacter;
+    NewCharacter->OnInteractTargetChanged.AddUniqueDynamic(this, &AHUDManager::HandleInteractTargetChanged);
+
+    // 이미 잡힌 대상은 다시 방송되지 않으므로 바인딩 직후 한 번 읽는다
+    HandleInteractTargetChanged(NewCharacter->GetInteractTarget());
+}
+
+void AHUDManager::UnbindInteract()
+{
+    if (AHBPlayerCharacter* OldCharacter = BoundInteractCharacter.Get())
+    {
+        OldCharacter->OnInteractTargetChanged.RemoveDynamic(this, &AHUDManager::HandleInteractTargetChanged);
+    }
+
+    BoundInteractCharacter.Reset();
+
+    if (MainHUDWidget)
+    {
+        MainHUDWidget->HideInteractPrompt();
+    }
+}
+
+void AHUDManager::HandleInteractTargetChanged(AActor* InNewTarget)
+{
+    if (!MainHUDWidget)
+    {
+        return;
+    }
+
+    const AHBPlayerCharacter* Character = BoundInteractCharacter.Get();
+    const IHBInteractable* Interactable = Cast<IHBInteractable>(InNewTarget);
+    if (!Character || !Interactable)
+    {
+        MainHUDWidget->HideInteractPrompt();
+        return;
+    }
+
+    // 키는 바뀔 수 있어 문구를 띄울 때마다 읽는다. 조종을 시작한 직후에는 빈 키일 수 있다
+    const FKey InteractKey = Character->GetInteractKey();
+    const FText KeyText = InteractKey.IsValid() ? InteractKey.GetDisplayName() : FText::GetEmpty();
+    MainHUDWidget->ShowInteractPrompt(KeyText, Interactable->GetInteractionText(Character));
 }
 
 void AHUDManager::BindHealthToPawn(APawn* InPawn)
@@ -353,6 +416,22 @@ void AHUDManager::HUDTestDamage()
     if (MainHUDWidget)
     {
         MainHUDWidget->ShowDamageIndicator();
+    }
+}
+
+void AHUDManager::HUDTestInteract(const FString& InKey, const FString& InText)
+{
+    if (MainHUDWidget)
+    {
+        MainHUDWidget->ShowInteractPrompt(FText::FromString(InKey), FText::FromString(InText));
+    }
+}
+
+void AHUDManager::HUDTestInteractHide()
+{
+    if (MainHUDWidget)
+    {
+        MainHUDWidget->HideInteractPrompt();
     }
 }
 #pragma endregion

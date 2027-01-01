@@ -29,6 +29,7 @@ BeginPlay에서 UHUDRootWidget을 생성해 뷰포트에 추가하고, EndPlay�
 - 체력: AHBCharacterBase의 HealthComponent (OnHealthChanged)
 - 탄약: 폰의 UHBWeaponComponent (OnAmmoChanged)
 - 조준: AHBPlayerCharacter (OnAimStateChanged)
+- 상호작용 안내: AHBPlayerCharacter (OnInteractTargetChanged)
 보스 체력바는 AHBGameState의 현재 보스(OnCurrentBossChanged)를 따라 바인딩·해제한다.
 러시 단계(OnRushPhaseChanged)가 Result가 되면 결과 화면을 열고, 화면에 맞춰 커서와 입력 모드를 바꾼다.
 */
@@ -87,6 +88,13 @@ public:
 
     UFUNCTION(Exec)
     void HUDTestDamage();
+
+    // 상호작용 안내 문구. 예: HUDTestInteract E 보상 상자 열기
+    UFUNCTION(Exec)
+    void HUDTestInteract(const FString& InKey, const FString& InText);
+
+    UFUNCTION(Exec)
+    void HUDTestInteractHide();
 #pragma endregion
 
 #pragma region Test Commands for TeamStatusWidget
@@ -196,7 +204,7 @@ private:
     // 현재 바인딩된 체력 컴포넌트 (폰 파괴 시 자동으로 무효화)
     TWeakObjectPtr<UHBHealthComponent> BoundHealthComponent;
 
-    // 체력·탄약·조준을 새 폰에 한 번에 다시 바인딩
+    // 체력·탄약·조준·상호작용 안내를 새 폰에 한 번에 다시 바인딩
     void BindToPawn(APawn* InPawn);
     void UnbindFromPawn();
 
@@ -219,6 +227,17 @@ private:
     void HandleAimStateChanged(bool bInIsAiming);
 
     TWeakObjectPtr<AHBPlayerCharacter> BoundAimCharacter;
+
+    // ---- 상호작용 안내 문구 바인딩 ----
+    // 폰이 AHBPlayerCharacter면 OnInteractTargetChanged에 바인딩 (이전 바인딩은 해제하고 문구를 숨김)
+    void BindInteractToPawn(APawn* InPawn);
+    void UnbindInteract();
+
+    // 대상이 바뀜. 대상이 있으면 키와 문구를 읽어 표시하고, nullptr이면 숨긴다
+    UFUNCTION()
+    void HandleInteractTargetChanged(AActor* InNewTarget);
+
+    TWeakObjectPtr<AHBPlayerCharacter> BoundInteractCharacter;
 
     // ---- 보스 체력 바인딩 ----
     UBossHealthBarWidget* GetBossHealthPanel() const;
