@@ -179,6 +179,9 @@ private:
 	// 소유 캐릭터가 다운 상태인지 확인한다. 다운된 동안에는 쏠 수 없다.
 	bool IsOwnerDowned() const;
 
+	// 서버 전용. 소유 캐릭터의 최종 ReloadSpeed를 읽는다. 능력치 컴포넌트가 없거나 값이 잘못됐으면 기본값 1.0이다.
+	float GetFinalReloadSpeed() const;
+
 	// 서버 전용. 재장전을 확인하는 타이머가 부른다. 다운되면 취소하고, 시간이 다 되면 탄창을 채운다.
 	void UpdateReload();
 
