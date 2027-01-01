@@ -15,6 +15,7 @@
 #include "GameFramework/Pawn.h"
 #include "Interfaces/HBAimProvider.h"  // AddRecoil
 #include "Interfaces/HBDamageable.h"   // UHBDamageable, IHBDamageable
+#include "Loot/HBStatComponent.h"      // GetFinalStat(ReloadSpeed)
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "TimerManager.h"
@@ -237,7 +238,10 @@ void UHBWeaponComponent::ServerReload_Implementation()
 
 	StopAutomaticFire();
 
-	const float ReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	// 재장전 시간 = 무기의 ReloadTime ÷ 최종 ReloadSpeed. 예: 2.2초 ÷ 1.1 = 2초
+	const float BaseReloadTime = FMath::IsFinite(WeaponData->ReloadTime) ? FMath::Max(WeaponData->ReloadTime, 0.0f) : 0.0f;
+	const float ReloadSpeed = GetFinalReloadSpeed();
+	const float ReloadTime = BaseReloadTime / ReloadSpeed;
 	ReloadEndTime = World->GetTimeSeconds() + ReloadTime;
 
 	Character->SetStateTag(HBGameplayTags::State_Player_Reloading, true);
@@ -248,7 +252,26 @@ void UHBWeaponComponent::ServerReload_Implementation()
 		HBWeaponComponentPrivate::ReloadCheckInterval,
 		true);
 
-	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.1f s)."), *EquippedWeapon->GetName(), ReloadTime);
+	UE_LOG(LogHBWeapon, Verbose, TEXT("Reload: %s started (%.2f s, ReloadSpeed %.2f)."), *EquippedWeapon->GetName(), ReloadTime, ReloadSpeed);
+}
+
+float UHBWeaponComponent::GetFinalReloadSpeed() const
+{
+	const AActor* Owner = GetOwner();
+	const UHBStatComponent* StatComponent = Owner ? Owner->FindComponentByClass<UHBStatComponent>() : nullptr;
+	if (StatComponent == nullptr)
+	{
+		return 1.0f;
+	}
+
+	const float ReloadSpeed = StatComponent->GetFinalStat(EHBStat::ReloadSpeed);
+	if (!FMath::IsFinite(ReloadSpeed) || ReloadSpeed <= UE_KINDA_SMALL_NUMBER)
+	{
+		UE_LOG(LogHBWeapon, Warning, TEXT("GetFinalReloadSpeed: Invalid ReloadSpeed %.2f on %s. Using 1.0."), ReloadSpeed, *Owner->GetName());
+		return 1.0f;
+	}
+
+	return ReloadSpeed;
 }
 
 void UHBWeaponComponent::UpdateReload()
