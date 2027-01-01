@@ -5,6 +5,7 @@
 #include "UI/Widgets/PlayerHealthWidget.h"
 #include "UI/Widgets/AmmoWidget.h"
 #include "UI/Widgets/CrosshairWidget.h"
+#include "UI/Widgets/InteractPromptWidget.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 
@@ -74,6 +75,23 @@ void UMainHUDWidget::ShowHitMarker(EHUDHitMarkerType InType)
     if (CrosshairPanel)
     {
         CrosshairPanel->ShowHitMarker(InType);
+    }
+}
+
+void UMainHUDWidget::ShowInteractPrompt(const FText& InKeyText, const FText& InPromptText)
+{
+    // 상호작용 안내는 안내 문구 부품에 넘긴다
+    if (InteractPromptPanel)
+    {
+        InteractPromptPanel->ShowPrompt(InKeyText, InPromptText);
+    }
+}
+
+void UMainHUDWidget::HideInteractPrompt()
+{
+    if (InteractPromptPanel)
+    {
+        InteractPromptPanel->HidePrompt();
     }
 }
 
