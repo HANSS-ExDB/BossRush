@@ -1,4 +1,5 @@
 #include "Loot/HBRewardChest.h"
+#include "Loot/HBLootDebugNotice.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/HBPlayerState.h"
 #include "Engine/DataTable.h"
@@ -22,11 +23,27 @@ void AHBRewardChest::GetLifetimeReplicatedProps(
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AHBRewardChest, ClaimedPlayers);
+    DOREPLIFETIME(AHBRewardChest, bRetired);
+}
+
+void AHBRewardChest::RetireChest()
+{
+    if (!HasAuthority() || bRetired) return;
+    bRetired = true;
+    OnRep_Retired();
+    ForceNetUpdate();
+}
+
+void AHBRewardChest::OnRep_Retired()
+{
+    // 메시만 숨기고 액터는 남겨 PendingRewards를 유지한다.
+    ChestMesh->SetHiddenInGame(bRetired, true);
+    if (bRetired) SetActorEnableCollision(false);
 }
 
 bool AHBRewardChest::CanInteract(const APawn* Interactor) const
 {
-    if (!IsValid(Interactor) || !IsValid(DropTable.Get()) || RollCount <= 0)
+    if (bRetired || !IsValid(Interactor) || !IsValid(DropTable.Get()) || RollCount <= 0)
     {
         return false;
     }
@@ -71,11 +88,26 @@ void AHBRewardChest::Interact(APawn* Interactor)
     // 서버 로그에서 플레이어별로 성공 횟수만 확인한다.
     UE_LOG(LogTemp, Log, TEXT("RewardChest: PlayerId=%d Rolls=%d"),
         PS->GetPlayerId(), RollCount);
-    // 테스트용 안내는 추첨한 플레이어의 컨트롤러로만 보낸다.
+    // 이미 추첨한 결과를 표시한다. 추가로 추첨하지 않는다.
+    FString Summary = FString::Printf(TEXT("RewardChest  PlayerId=%d"), PS->GetPlayerId());
     for (const FHBItemStack& Item : PendingRewards.FindChecked(TWeakObjectPtr<APlayerState>(PS)))
     {
-        PC->ClientMessage(FString::Printf(TEXT("RewardChest: %s x%d"),
-            *Item.ItemId.ToString(), Item.Count));
+        Summary += FString::Printf(TEXT("\n%s  x%d"), *Item.ItemId.ToString(), Item.Count);
+    }
+
+    // 공유 상자의 소유권은 유지하고 안내 액터만 요청자의 소유로 만든다.
+    FActorSpawnParameters Params;
+    Params.Owner = PC;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AHBLootDebugNotice* Notice = GetWorld()->SpawnActor<AHBLootDebugNotice>(
+        AHBLootDebugNotice::StaticClass(), GetActorTransform(), Params);
+    if (Notice)
+    {
+        Notice->InitializeNotice(Summary);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Warning, TEXT("RewardChest: Failed to spawn debug notice"));
     }
 #endif
 }

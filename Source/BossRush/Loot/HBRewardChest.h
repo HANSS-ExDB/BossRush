@@ -23,7 +23,16 @@ public:
     virtual void Interact(APawn* Interactor) override;
     virtual FText GetInteractionText(const APawn* Interactor) const override;
 
+    // 다음 전투가 시작되면 새 상호작용과 충돌을 차단한다.
+    void RetireChest();
+
 private:
+    UPROPERTY(ReplicatedUsing = OnRep_Retired)
+    bool bRetired = false;
+
+    UFUNCTION()
+    void OnRep_Retired();
+
     // BP에서 임시 큐브 또는 실제 상자 메시를 지정한다.
     UPROPERTY(VisibleAnywhere, Category = "Chest")
     TObjectPtr<UStaticMeshComponent> ChestMesh;
