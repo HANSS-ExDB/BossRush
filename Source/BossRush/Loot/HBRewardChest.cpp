@@ -23,11 +23,27 @@ void AHBRewardChest::GetLifetimeReplicatedProps(
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AHBRewardChest, ClaimedPlayers);
+    DOREPLIFETIME(AHBRewardChest, bRetired);
+}
+
+void AHBRewardChest::RetireChest()
+{
+    if (!HasAuthority() || bRetired) return;
+    bRetired = true;
+    OnRep_Retired();
+    ForceNetUpdate();
+}
+
+void AHBRewardChest::OnRep_Retired()
+{
+    // 메시만 숨기고 액터는 남겨 PendingRewards를 유지한다.
+    ChestMesh->SetHiddenInGame(bRetired, true);
+    if (bRetired) SetActorEnableCollision(false);
 }
 
 bool AHBRewardChest::CanInteract(const APawn* Interactor) const
 {
-    if (!IsValid(Interactor) || !IsValid(DropTable.Get()) || RollCount <= 0)
+    if (bRetired || !IsValid(Interactor) || !IsValid(DropTable.Get()) || RollCount <= 0)
     {
         return false;
     }
